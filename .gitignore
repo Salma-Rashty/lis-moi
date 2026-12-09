@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Lis-moi ---
+# Downloaded TTS models (fetched by scripts/download_models.py, bundled at build time)
+models/
+# Keep our PyInstaller spec
+!Lis-moi.spec
+.DS_Store
+/out/

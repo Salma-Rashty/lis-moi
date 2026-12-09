@@ -1,0 +1,39 @@
+[project]
+name = "lis-moi"
+version = "0.1.0"
+description = "Offline macOS app that reads French text aloud with natural voices (narrator or two-voice dialogue)."
+authors = [
+    { name = "Salma Rashty", email = "139784626+SalmaRashty@users.noreply.github.com" }
+]
+requires-python = ">=3.12,<3.13"
+license = "GPL-3.0-or-later"
+dependencies = [
+    "kokoro-onnx>=0.6.1",
+    "numpy>=2.5.5",
+    "piper-tts>=1.9.0",
+    "pyobjc-framework-quartz>=13.1",
+    "pyobjc-framework-vision>=13.1",
+    "pypdfium2>=5.15.2",
+    "pyside6-essentials>=6.12.1",
+    "python-docx>=1.2.0",
+    "sounddevice>=0.5.6",
+    "soxr>=1.2.0",
+    "striprtf>=0.0.35",
+]
+
+[project.scripts]
+lis-moi = "lis_moi.app:main"
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pillow>=13.0.0",
+    "pyinstaller>=6.22.3",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
