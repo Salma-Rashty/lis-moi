@@ -51,40 +51,53 @@ Vous n'aurez à le faire qu'une seule fois.
 
 Le bouton **Écouter** à côté de chaque voix fait entendre un court extrait.
 
-### Correction IA du texte
+### Mise en forme IA des dialogues
 
-Les textes issus d'une photo ou d'un PDF contiennent souvent des fautes de reconnaissance, des
-lignes coupées ou des dialogues mal présentés. Quand **✨ Correction IA** est cochée (c'est le
-réglage par défaut), Lis-moi corrige le texte juste après l'avoir ouvert, **sur votre Mac, sans
-Internet** :
+Un texte venu d'une photo, d'un PDF ou d'un livre mélange souvent récit et répliques, parfois sans
+tirets, sans noms ni guillemets, avec des numéros de page et des lignes coupées. Quand **✨ Mise en
+forme IA** est cochée (c'est le réglage par défaut), Lis-moi le transforme juste après l'avoir
+ouvert, **sur votre Mac, sans Internet**, en un dialogue clair, une réplique par ligne :
 
-- fautes de reconnaissance, accents et ponctuation française (espaces avant « : ; ! ? », guillemets) ;
-- lignes et paragraphes reconstitués ;
-- répliques présentées en `Nom : texte` quand le nom est écrit, sinon en `— texte` ;
-- le récit reste du récit.
+```
+Narrateur : Ce matin-là, Léa entra dans la boulangerie du village.
 
-La correction ne réécrit pas, ne résume pas et ne change pas le style. Si un passage corrigé
-s'éloigne trop de l'original (mots ajoutés, supprimés ou remplacés), Lis-moi garde l'original pour
-ce passage et le signale.
+Léa : Bonjour, madame Girard ! Il vous reste des croissants ?
+Madame Girard : Bonjour, ma petite Léa. J'en ai gardé deux pour toi,
+Narrateur : répondit la boulangère en souriant.
+```
 
-Une fois la correction terminée, la fenêtre **Vérifier la correction** montre l'avant et l'après
-(vert : ajouté, rouge : supprimé, orange : passage gardé tel quel). Vous pouvez retoucher le texte
-corrigé, puis cliquer sur **Accepter** ou **Garder l'original**. Le bouton **Corriger le texte**
-relance la correction sur le texte affiché.
+- chaque changement de personne est repéré, même dans un seul paragraphe sans aucune marque ;
+- le nom d'un personnage est utilisé quand le texte montre clairement qui parle (« répondit
+  Thomas », « Bonjour, madame Girard ! » est dit *à* Mme Girard) ; sinon **Personne 1**,
+  **Personne 2**… ;
+- le récit et les incises (« dit-il ») deviennent des lignes **Narrateur** ;
+- numéros de page, titres courants, symboles parasites, lettres mal reconnues dans les mots
+  (« viIle ») et lignes coupées sont nettoyés.
+
+**Les mots ne changent pas.** L'IA ne réécrit rien : elle indique seulement qui dit chaque
+morceau de texte. Lis-moi assemble ensuite les lignes lui-même, avec les mots d'origine. Les
+fautes d'orthographe ou d'accents du texte restent donc telles quelles.
+
+Le résultat s'affiche **dans la zone de texte** : vous pouvez le relire et le modifier avant la
+lecture (par exemple remplacer « Personne 1 » par un nom, ce qui change aussi la voix). Le mode
+**Dialogue** est choisi automatiquement et chaque personnage reçoit sa voix. ⌘Z ou le bouton
+**Revenir au texte d'origine** du bandeau annule la mise en forme ; **Mettre en dialogue** la
+relance sur le texte affiché.
 
 Le moteur se choisit dans la liste sous la case à cocher :
 
 | Choix | Ce qu'il fait |
 |---|---|
-| **Auto** | Apple Intelligence si elle est disponible, avec le modèle intégré en secours ; sinon le modèle intégré |
+| **Auto** | Le modèle intégré, avec Apple Intelligence en secours ; Apple Intelligence seule si le modèle intégré ne peut pas démarrer |
 | **Apple** | Apple Intelligence (macOS 26 ou plus récent, Apple Intelligence activée dans les Réglages) |
 | **Modèle intégré** | Ministral 3 3B, inclus dans l'application (fonctionne sur tout Mac Apple Silicon) |
 | **Désactivé** | Seulement le nettoyage simple |
 
-La ligne « Actif : … » indique le moteur utilisé et, le cas échéant, pourquoi un autre n'est pas
-disponible.
+Auto commence par le modèle intégré parce qu'il repère mieux les personnes que le modèle d'Apple
+sur nos exemples (voir le tableau plus bas). La ligne « Actif : … » indique le moteur utilisé et,
+le cas échéant, pourquoi un autre n'est pas disponible.
 
-**Au démarrage**, Lis-moi vérifie que la correction IA a tout ce qu'il lui faut. Si quelque chose
+**Au démarrage**, Lis-moi vérifie que la mise en forme IA a tout ce qu'il lui faut. Si quelque chose
 manque (Apple Intelligence désactivée ou en cours de téléchargement, modèle intégré abîmé ou
 mémoire insuffisante), une fenêtre explique le problème et comment le régler. Le bouton **Ouvrir
 les Réglages** ouvre directement la bonne page des Réglages Système. Lis-moi continue de fonctionner
@@ -98,6 +111,8 @@ afficher ce message** pour ne plus voir cet avertissement (un autre problème se
 | Nom suivi de deux-points | `Marie : Bonjour !` |
 | Tiret en début de ligne (les personnages alternent) | `— Tu viens ?` / `— Oui !` |
 | Guillemets | `« J'arrive », dit-elle.` |
+| Récit (après la mise en forme IA) | `Narrateur : Il ferma la porte.` |
+| Personne sans nom | `Personne 1 : Tu viens ?` |
 
 Les incises comme « dit-il » ou « s'exclama Marie » sont lues par la voix de la narration.
 
@@ -130,55 +145,62 @@ voice of its own.
   The sentence being read is highlighted.
 - Play, pause/resume and stop controls, a 0.7×–1.5× speed slider, and a preview for each voice.
 - Exports the whole text to WAV or M4A.
-- Optional on-device AI correction (see below).
+- Optional on-device AI dialogue formatting (see below).
 
-### AI text correction
+### AI dialogue formatting
 
-After a file is opened or text is pasted, Lis-moi can fix OCR errors, French typography, broken
-lines and paragraphs, and lay out dialogue as `Nom : texte` (when the name is written as a
-label) or `— texte`. Everything runs locally. It must not rewrite, summarize, translate, add or
-remove content.
+After a file is opened or text is pasted, Lis-moi can turn it into a clean script, one turn per
+line, in the `Speaker : text` format the dialogue parser reads: `Narrateur : …` for narration and
+speech tags, a name when the text makes the speaker clear, otherwise `Personne 1`, `Personne 2`…
+Page numbers, running headers, stray symbols, OCR letter swaps inside words and broken lines are
+removed. Everything runs locally. The words themselves are never rewritten, summarized or
+corrected.
 
-- **Engines.** *Auto* (default) uses Apple Intelligence through
-  [apple-fm-sdk](https://pypi.org/project/apple-fm-sdk/) when it is available (macOS 26+,
-  Apple Intelligence on), with the bundled model as a per-chunk backup. Otherwise it uses the
-  bundled **Ministral 3 3B Instruct 2512** (Q3_K_S GGUF, 1.6 GB, Apache-2.0) through
-  llama-cpp-python with Metal. If neither works, only the rule-based cleaning runs. The user can
+- **The model never writes text.** `correction/units.py` cuts the cleaned text into numbered
+  pieces (sentences, speech tags cut out of replies, whole lines when the text is laid out one
+  turn per line) and gathers clues: dialogue dash, « », speech tag, a label written in the
+  source, third-person past tense (narration), *tu/vous*, imperatives and vocatives (speech),
+  names in the text. The engine answers only `{"labels":[{"n":…,"speaker":…}]}` under a JSON
+  schema at temperature 0. `corrector.py` then applies fixed rules over the labels: tags and
+  past-tense narration are Narrateur, a label from the source wins, a new dash means a new
+  speaker, a tag that names someone ("répondit Thomas") settles who spoke, nobody answers their
+  own question, and a reply that calls someone by name is said *to* them. Speaker names must
+  appear in the source (invented ones become `Personne N`). `render.py` writes the lines with the
+  original words, so the output can only differ from the input by labels, line breaks and the
+  junk removed; a check at the start makes sure every source word is in a piece.
+- **Engines.** *Auto* (default) uses the bundled **Ministral 3 3B Instruct 2512** (Q3_K_S GGUF,
+  1.6 GB, Apache-2.0) through llama-cpp-python with Metal, with Apple Intelligence (through
+  [apple-fm-sdk](https://pypi.org/project/apple-fm-sdk/), macOS 26+) as backup for a chunk the
+  model fails. Each chunk of about 1,100 characters gets two tries on the main engine (the second
+  insists on labelling every piece), then the backup, then the fixed rules alone. The user can
   force *Apple*, *Modèle intégré* or *Désactivé*.
-- **How it stays faithful.** Text is split into paragraph-aligned chunks of about 1,100 characters
-  with 220 characters of overlap. The model returns structured segments
-  (`narration`/`dialogue`, speaker, text) under a JSON schema at temperature 0. Lis-moi
-  formats them itself, keeps a speaker name only if that label appears in the source, and
-  stitches the chunks by aligning the overlaps. A guard compares each chunk with the original
-  (similarity ≥ 0.85, word count within 8 %, no new or dropped words beyond OCR-style edits). A
-  failing chunk is retried once, then given to the backup engine, then kept as the rule-cleaned
-  original and flagged in the review dialog.
-- **Review.** A diff dialog shows before and after, with the corrected side editable, and
-  *Accepter* / *Garder l'original* buttons.
-- **Start-up check.** At launch, a background check (`correction/health.py`) asks Apple's model
-  whether it is available and loads the bundled model. Each problem (Apple Intelligence off, model
-  still downloading, Mac not eligible, bundled model missing, damaged or out of memory) gets a
-  French explanation, the fix, what Lis-moi does meanwhile and, where there is one, an *Ouvrir
-  les Réglages* button for the right System Settings pane. *Ne plus afficher ce message* hides
-  that problem for good; a different problem still shows. A file opened during the check is
-  corrected as soon as it ends.
+- **In the app.** The script replaces the text in the editable page as one undoable edit, the
+  mode switches to *Dialogue* and each speaker gets a voice. A banner lists the speakers, any
+  passage the AI could not label and what was removed, with *Revenir au texte d'origine*.
+- **Start-up check.** At launch, a background check (`correction/health.py`) loads the bundled
+  model and asks Apple's model whether it is available. Each problem (Apple Intelligence off,
+  model still downloading, Mac not eligible, bundled model missing, damaged or out of memory)
+  gets a French explanation, the fix, what Lis-moi does meanwhile and, where there is one, an
+  *Ouvrir les Réglages* button for the right System Settings pane. In Auto, a problem with the
+  backup alone is not shown. *Ne plus afficher ce message* hides that problem for good; a
+  different problem still shows. A file opened during the check is formatted as soon as it ends.
 
-Evaluation on the noisy samples in `samples/noisy/` (full results in
+Evaluation on the 10 messy samples in `samples/noisy/` against hand-written scripts in
+`samples/noisy/expected/` (per-sample results and metric definitions in
 [docs/correction-eval.md](docs/correction-eval.md)):
 
-| Engine | Mean CER | Turns detected | Lines correct | Time (5 samples) | Rejected chunks |
+| Engine | Turns found | Right person | Right name | Words changed (CER) | Time (10 samples) |
 |---|---|---|---|---|---|
-| Rules only | 0.059 | 5/20 | 12/33 | 0 s | — |
-| Apple Intelligence | 0.009 | 17/20 | 25/33 | 25 s | 1 |
-| Auto (Apple + bundled backup) | 0.001 | 20/20 | 30/33 | 31 s | 0 |
-| Ministral 3 3B Q3_K_S (bundled) | 0.001 | 20/20 | 31/33 | 21 s | 0 |
-| Qwen3.5 2B Q4_K_M | 0.012 | 18/20 | 27/33 | 31 s | 0 |
-| Luth 2 2B Q4_K_M | 0.011 | 16/20 | 27/33 | 32 s | 0 |
+| Rules only (no AI) | 28/75 | 14/49 | 4/34 | 0.053 | 0 s |
+| Ministral 3 3B Q3_K_S (bundled, Auto) | 67/75 | 42/49 | 31/34 | 0.000 | 22 s |
+| Apple Intelligence | 56/75 | 30/49 | 19/34 | 0.009 | 24 s |
 
-Re-run it with:
+The weakest case is a single paragraph with no marks at all (the held-out `marche.txt`: 5 of 9
+turns). With an earlier revision of the rules, Ministral Q4_K_M did a little better than Q3_K_S
+but makes the dmg larger than 2 GB, and Qwen3.5 2B and Luth 2B did worse. Re-run with:
 
 ```sh
-uv run python scripts/eval_correction.py --engines rules apple auto bundled path/to/other.gguf
+uv run python scripts/eval_correction.py --engines rules bundled apple path/to/other.gguf
 ```
 
 ### Installing (for the person you send it to)
@@ -254,10 +276,10 @@ dist/Lis-moi.app/Contents/MacOS/Lis-moi --selftest samples /tmp/lismoi-out
 | `src/lis_moi/dialogue.py` | Sentence splitting and dialogue/speaker detection, with character offsets for highlighting |
 | `src/lis_moi/tts.py`, `voices.json` | Voice registry: Kokoro (`ff_siwis`) and Piper voices, all resampled to 24 kHz |
 | `src/lis_moi/pipeline.py`, `audio.py`, `player.py` | Utterances and pauses, WAV/M4A rendering (`afconvert`), streaming playback |
-| `src/lis_moi/correction/` | AI correction: engines (Apple, llama.cpp), prompt and schema, chunking and stitching, guard, rendering |
-| `src/lis_moi/app.py`, `correction_ui.py` | PySide6 user interface, correction settings and review dialog |
+| `src/lis_moi/correction/` | AI dialogue formatting: cutting into pieces and cleanup (`units.py`), engines (Apple, llama.cpp), prompt and schema, label rules (`corrector.py`), script rendering, start-up check |
+| `src/lis_moi/app.py`, `correction_ui.py` | PySide6 user interface, formatting settings, result banner and start-up notice |
 | `scripts/` | `build.sh`, `check_macos_target.py`, `download_models.py`, `eval_correction.py`, `make_icon.py`, `make_samples.py`, `make_noisy_samples.py` |
-| `samples/` | Sample French dialogue, a PDF with one scanned page, an image; `noisy/` holds messy inputs with expected corrections |
+| `samples/` | Sample French dialogue, a PDF with one scanned page, an image; `noisy/` holds messy inputs with the expected scripts |
 
 ### Adding a voice
 

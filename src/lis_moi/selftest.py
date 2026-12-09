@@ -52,7 +52,7 @@ def run(samples: Path, out: Path) -> int:
 
     def render(ext: str):
         text = clean_text((samples / "dialogue.txt").read_text(encoding="utf-8"))
-        us = build_utterances(text, MODE_DIALOGUE, "siwis", {"Personnage 1": "tom", "Personnage 2": "jessica"})
+        us = build_utterances(text, MODE_DIALOGUE, "siwis", {"Personne 1": "tom", "Personne 2": "jessica"})
         path = out / f"dialogue{ext}"
         if not Synthesizer(reg).render(us, 1.0, path):
             raise RuntimeError("render cancelled")
@@ -61,42 +61,42 @@ def run(samples: Path, out: Path) -> int:
     check("render WAV", lambda: render(".wav"))
     check("render M4A", lambda: render(".m4a"))
 
-    # AI correction: every available engine on a noisy sample
+    # AI dialogue formatting: every available engine on a noisy sample
     from .correction import Corrector, create_engine, select_engine
     from .correction.engines import apple_status, bundled_status
+    from .dialogue import parse_dialogue
 
     noisy = samples / "noisy" / "train_de_nuit.pdf"
     if noisy.exists():
         raw = extract(noisy).raw_text
-        apple_ok, why = apple_status()
-        if apple_ok:
-            def apple_runs():
-                segs = create_engine("apple").correct("Il etait une fois. - Tu viens? demanda-t-il.")
-                if not segs:
-                    raise RuntimeError("no output")
-                return f"{len(segs)} segments"
+        apple_ok, apple_why = apple_status()
+        bundled_ok, bundled_why = bundled_status()
 
-            check("correction engine apple runs", apple_runs)
-        else:
-            print(f"SKIP apple: {why}", flush=True)
-        bundled_ok, why = bundled_status()
-
-        def corrected(engine_key: str, backup: bool):
+        def formatted(engine_key: str, backup_key: str | None):
             def run():
-                factory = (lambda: create_engine("bundled")) if backup and bundled_ok else None
+                factory = (lambda: create_engine(backup_key)) if backup_key else None
                 r = Corrector(create_engine(engine_key), backup=factory).correct(raw)
-                if "vieille dame" not in r.text or "demanda Thomas" not in r.text:
-                    raise RuntimeError("correction not applied: " + "; ".join(c.reason for c in r.rejected))
-                return f"{len(r.chunks)} chunks, {len(r.rejected)} rejected, {r.seconds:.1f}s"
+                speakers = parse_dialogue(r.text).speakers
+                if r.rejected:
+                    raise RuntimeError("AI failed: " + "; ".join(c.reason for c in r.rejected))
+                # Words untouched, the tag on a narrator line, and two voices for the parser.
+                if "vieille dame" not in r.text or "Narrateur : demanda Thomas." not in r.text or len(speakers) < 2:
+                    raise RuntimeError(f"unexpected script, speakers={speakers}:\n{r.text}")
+                return f"speakers {speakers}, {r.seconds:.1f}s"
             return run
 
-        if bundled_ok:
-            check("correction bundled", corrected("bundled", False))
+        if apple_ok:
+            check("dialogue formatting apple", formatted("apple", None))
         else:
-            print(f"SKIP bundled: {why}", flush=True)
+            print(f"SKIP apple: {apple_why}", flush=True)
+        if bundled_ok:
+            check("dialogue formatting bundled", formatted("bundled", None))
+        else:
+            print(f"SKIP bundled: {bundled_why}", flush=True)
         key, _ = select_engine("auto")
         if key:
-            check(f"correction auto ({key}{' + backup' if key == 'apple' else ''})", corrected(key, True))
+            backup = "apple" if key == "bundled" and apple_ok else None
+            check(f"dialogue formatting auto ({key}{' + ' + backup if backup else ''})", formatted(key, backup))
     print(f"engine (auto): {select_engine('auto')}", flush=True)
 
     # Start-up check, as the app runs it (with the bundled model really loaded)
