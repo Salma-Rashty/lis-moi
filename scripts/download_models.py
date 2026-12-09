@@ -39,6 +39,9 @@ def wanted_files(catalog: dict) -> list[tuple[str, str]]:
         seen.add(v["model"])
         for fn in (f"{v['model']}.onnx", f"{v['model']}.onnx.json"):
             files.append((fn, piper_url(catalog["piper_base_url"], v["model"], fn)))
+    corrector = catalog.get("corrector")
+    if corrector:  # GGUF model for the AI text correction
+        files.append((corrector["file"], corrector["url"]))
     return files
 
 

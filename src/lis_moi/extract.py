@@ -24,7 +24,8 @@ class ExtractError(RuntimeError):
 
 @dataclass
 class ExtractResult:
-    text: str
+    text: str  # cleaned with the rule-based pipeline (shown in the editor)
+    raw_text: str = ""  # same cleaning but original line breaks kept (input for AI correction)
     ocr_pages: int = 0
     pages: int = 0
     warnings: list[str] = field(default_factory=list)
@@ -43,13 +44,13 @@ def extract(path: str | Path, progress=None) -> ExtractResult:
         )
     try:
         if ext in TEXT_EXT:
-            return ExtractResult(clean_text(read_text_file(p)))
+            return _result(read_text_file(p))
         if ext in MD_EXT:
-            return ExtractResult(clean_text(strip_markdown(read_text_file(p))))
+            return _result(strip_markdown(read_text_file(p)))
         if ext == ".docx":
-            return ExtractResult(clean_text(read_docx(p)))
+            return _result(read_docx(p))
         if ext == ".rtf":
-            return ExtractResult(clean_text(read_rtf(p)))
+            return _result(read_rtf(p))
         if ext == ".pdf":
             return read_pdf(p, progress)
         return read_image(p)
@@ -57,6 +58,10 @@ def extract(path: str | Path, progress=None) -> ExtractResult:
         raise
     except Exception as e:  # noqa: BLE001
         raise ExtractError(f"Impossible de lire « {p.name} ».\nDétail : {e}") from e
+
+
+def _result(text: str, **kw) -> ExtractResult:
+    return ExtractResult(clean_text(text), raw_text=clean_text(text, join_lines=False), **kw)
 
 
 def read_text_file(p: Path) -> str:
@@ -141,7 +146,13 @@ def read_pdf(p: Path, progress=None) -> ExtractResult:
     finally:
         pdf.close()
 
-    result = ExtractResult(clean_text("", pages=pages), ocr_pages=ocr_pages, pages=n, warnings=warnings)
+    result = ExtractResult(
+        clean_text("", pages=pages),
+        raw_text=clean_text("", pages=pages, join_lines=False),
+        ocr_pages=ocr_pages,
+        pages=n,
+        warnings=warnings,
+    )
     if not result.text:
         raise ExtractError(f"Aucun texte n'a été trouvé dans « {p.name} ».")
     return result
@@ -166,4 +177,4 @@ def read_image(p: Path) -> ExtractResult:
             f"Aucun texte n'a été reconnu dans l'image « {p.name} ».\n"
             "Essayez une photo plus nette, bien éclairée et prise de face."
         )
-    return ExtractResult(clean_text(text), ocr_pages=1, pages=1)
+    return _result(text, ocr_pages=1, pages=1)

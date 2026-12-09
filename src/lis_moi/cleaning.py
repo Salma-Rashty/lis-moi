@@ -157,15 +157,19 @@ def _should_join(cur: str, nxt: str, median: float, hard_wrapped: bool) -> bool:
     return hard_wrapped and len(cur) >= 0.75 * median and not cur.endswith(":")
 
 
-def clean_text(text: str, pages: list[str] | None = None) -> str:
-    """Full cleaning pipeline. Pass `pages` (e.g. from a PDF) to strip headers/footers."""
+def clean_text(text: str, pages: list[str] | None = None, join_lines: bool = True) -> str:
+    """Full cleaning pipeline. Pass `pages` (e.g. from a PDF) to strip headers/footers.
+
+    With join_lines=False the original line breaks are kept (input for the AI corrector,
+    which rebuilds lines and dialogue turns itself)."""
     if pages is not None:
         pages = [normalize_chars(p) for p in pages]
         text = "\n\n".join(remove_page_artifacts(pages))
     else:
         text = normalize_chars(text)
     text = fix_hyphenation(text)
-    text = join_broken_lines(text)
+    if join_lines:
+        text = join_broken_lines(text)
     text = re.sub(r"[ ]{2,}", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()

@@ -38,6 +38,17 @@
   ],
   "defaults": {
     "narrator": "siwis",
-    "dialogue": ["tom", "jessica", "pierre", "siwis"]
+    "dialogue": [
+      "tom",
+      "jessica",
+      "pierre",
+      "siwis"
+    ]
+  },
+  "corrector": {
+    "name": "Ministral 3 3B",
+    "file": "mistralai_Ministral-3-3B-Instruct-2512-Q3_K_S.gguf",
+    "url": "https://huggingface.co/bartowski/mistralai_Ministral-3-3B-Instruct-2512-GGUF/resolve/0a9035302dea19872c96076896304552890a73c2/mistralai_Ministral-3-3B-Instruct-2512-Q3_K_S.gguf",
+    "license": "Apache-2.0"
   }
 }
