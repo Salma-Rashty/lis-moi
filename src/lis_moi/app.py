@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -46,6 +47,8 @@ from PySide6.QtWidgets import (
 
 from . import __version__, paths
 from .cleaning import clean_text
+from .correction import APPLE, AUTO, BUNDLED, Corrector, create_engine, select_engine
+from .correction_ui import CorrectionPanel, DiffDialog
 from .dialogue import parse_dialogue
 from .extract import SUPPORTED, ExtractError, extract
 from .pipeline import MODE_DIALOGUE, MODE_NARRATOR, Synthesizer, Utterance, build_utterances
@@ -92,6 +95,11 @@ QPushButton#primary:disabled {{ background: #9FB3BA; color: #EEF2F4; }}
 QPushButton#preview {{ padding: 4px 9px; border-radius: 6px; }}
 QComboBox {{ padding: 4px 8px; border: 1px solid {LINE}; border-radius: 6px; background: {PAGE}; }}
 QRadioButton {{ spacing: 8px; padding: 2px 0; }}
+QCheckBox {{ spacing: 8px; padding: 2px 0; }}
+QCheckBox::indicator {{
+    width: 15px; height: 15px; border: 1.5px solid #9AA8B8; border-radius: 4px; background: {PAGE};
+}}
+QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
 QSlider::groove:horizontal {{ height: 4px; background: {LINE}; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
 QSlider::handle:horizontal {{
@@ -126,6 +134,9 @@ class Bridge(QObject):
     render_progress = Signal(int, int)
     render_done = Signal(bool, str, str)  # ok, path, error
     voices_ready = Signal()
+    ai_status = Signal(object, str)  # engine key or None, explanation
+    correct_progress = Signal(int, int)
+    correct_done = Signal(object, str, str)  # CorrectionResult or None, original text, error
 
 
 class DropZone(QFrame):
@@ -243,6 +254,10 @@ class MainWindow(QMainWindow):
         self.speaker_pickers: dict[str, VoicePicker] = {}
         self.render_stop: threading.Event | None = None
         self.progress: QProgressDialog | None = None
+        self.correct_stop: threading.Event | None = None
+        self.ai_engine_key: str | None = None
+        self._engines: dict = {}
+        self._engines_lock = threading.Lock()
 
         self.setWindowTitle("Lis-moi")
         self.resize(1100, 740)
@@ -261,6 +276,7 @@ class MainWindow(QMainWindow):
         self.detect_timer.setInterval(500)
         self.detect_timer.timeout.connect(self._refresh_speakers)
 
+        self.refresh_ai_status()
         self.statusBar().showMessage("Préparation des voix…")
         threading.Thread(target=self._preload, daemon=True).start()
 
@@ -360,6 +376,10 @@ class MainWindow(QMainWindow):
         self.speakers_scroll = scroll
         sl.addWidget(scroll, 100)
         sl.addStretch(1)  # keeps the sidebar packed at the top when the speakers list is hidden
+
+        sl.addWidget(self._title("Correction du texte"))
+        self.ai_panel = CorrectionPanel()
+        sl.addWidget(self.ai_panel)
         body.addWidget(side)
 
         # Bottom: transport bar
@@ -427,6 +447,11 @@ class MainWindow(QMainWindow):
         b.render_progress.connect(self._on_render_progress)
         b.render_done.connect(self._on_render_done)
         b.voices_ready.connect(lambda: self.statusBar().showMessage("Prêt.", 4000))
+        b.ai_status.connect(self._on_ai_status)
+        b.correct_progress.connect(self._on_correct_progress)
+        b.correct_done.connect(self._on_correct_done)
+        self.ai_panel.settingsChanged.connect(self.refresh_ai_status)
+        self.ai_panel.correctRequested.connect(lambda: self.start_correction(self.page.toPlainText()))
         self.drop.fileDropped.connect(self.load_file)
         self.drop.openClicked.connect(self.open_dialog)
         self.page.fileDropped.connect(self.load_file)
@@ -473,7 +498,7 @@ class MainWindow(QMainWindow):
         self.pause_btn.setEnabled(playing and not paused)
         self.stop_btn.setEnabled(playing)
         self.save_btn.setEnabled(has_text and not playing)
-        for w in (self.drop, self.paste_btn, self.clean_btn, self.clear_btn, self.mode_narrator, self.mode_dialogue):
+        for w in (self.drop, self.paste_btn, self.clean_btn, self.clear_btn, self.mode_narrator, self.mode_dialogue, self.ai_panel):
             w.setEnabled(not playing)
         self.page.setReadOnly(playing)
 
@@ -494,6 +519,8 @@ class MainWindow(QMainWindow):
         self.progress.setWindowTitle("Lis-moi")
         self.progress.setWindowModality(Qt.WindowModal)
         self.progress.setMinimumDuration(300)
+        self.progress.setAutoReset(False)
+        self.progress.setAutoClose(False)
         self.progress.setValue(0)
 
         def work() -> None:
@@ -515,13 +542,15 @@ class MainWindow(QMainWindow):
             self.progress = None
 
     def _on_extract_progress(self, done: int, total: int) -> None:
-        if self.progress is not None:
-            self.progress.setMaximum(total)
-            self.progress.setValue(done)
-            self.progress.setLabelText(
+        # setValue() on a modal dialog processes events: the "done" signal may close it meanwhile.
+        p = self.progress
+        if p is not None:
+            p.setLabelText(
                 f"Lecture de « {self.current_file.name} » : page {done} sur {total}…\n"
                 "Les pages scannées sont reconnues automatiquement, cela peut prendre un moment."
             )
+            p.setMaximum(total)
+            p.setValue(done)
 
     def _on_extracted(self, name: str, result) -> None:
         self._close_progress()
@@ -533,6 +562,10 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(msg + ".", 10000)
         if result.ocr_pages == 0 and result.pages == 0 and words == 0:
             self._error("Fichier vide", f"« {name} » ne contient pas de texte.")
+            return
+        if self.ai_panel.auto_enabled() and self.ai_engine_key:
+            # The AI gets the text with its original line breaks, to rebuild dialogue turns.
+            self.start_correction(result.raw_text or result.text, shown=result.text)
 
     def _on_extract_failed(self, message: str) -> None:
         self._close_progress()
@@ -545,6 +578,8 @@ class MainWindow(QMainWindow):
             return
         self.page.setPlainText(clean_text(text))
         self.current_file = None
+        if self.ai_panel.auto_enabled() and self.ai_engine_key:
+            self.start_correction(clean_text(text, join_lines=False), shown=self.page.toPlainText())
 
     def clean_current(self) -> None:
         text = self.page.toPlainText()
@@ -793,6 +828,8 @@ class MainWindow(QMainWindow):
         self.progress.setWindowTitle("Lis-moi")
         self.progress.setWindowModality(Qt.WindowModal)
         self.progress.setMinimumDuration(0)
+        self.progress.setAutoReset(False)
+        self.progress.setAutoClose(False)
         self.progress.canceled.connect(self.render_stop.set)
         self.progress.setValue(0)
         stop, speed = self.render_stop, self.speed_value()
@@ -810,9 +847,10 @@ class MainWindow(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def _on_render_progress(self, done: int, total: int) -> None:
-        if self.progress is not None:
-            self.progress.setValue(done)
-            self.progress.setLabelText(f"Création du fichier audio… phrase {done} sur {total}")
+        p = self.progress
+        if p is not None:
+            p.setLabelText(f"Création du fichier audio… phrase {done} sur {total}")
+            p.setValue(done)
 
     def _on_render_done(self, ok: bool, path: str, error: str) -> None:
         self._close_progress()
@@ -834,7 +872,100 @@ class MainWindow(QMainWindow):
         if box.clickedButton() is show:
             subprocess.run(["/usr/bin/open", "-R", path], check=False)
 
+    # ------------------------------------------------------------------ AI correction
+
+    def refresh_ai_status(self) -> None:
+        pref = self.ai_panel.preference()
+        self.ai_panel.status.setText("Recherche du moteur…")
+
+        def work() -> None:
+            try:
+                key, why = select_engine(pref)
+            except Exception as e:  # noqa: BLE001
+                key, why = None, f"Correction IA indisponible ({e})"
+            self.bridge.ai_status.emit(key, why)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_ai_status(self, key, message: str) -> None:
+        self.ai_engine_key = key
+        self.ai_panel.set_status(key, message)
+
+    def _engine(self, key: str):
+        """Engines are created once (in a worker thread) and reused: loading takes seconds."""
+        with self._engines_lock:
+            if key not in self._engines:
+                self._engines[key] = create_engine(key)
+            return self._engines[key]
+
+    def start_correction(self, text: str, shown: str | None = None) -> None:
+        if not text.strip():
+            self._error("Rien à corriger", "Ouvrez un fichier ou collez un texte d'abord.")
+            return
+        key = self.ai_engine_key
+        if key is None:
+            self._error("Correction IA indisponible", self.ai_panel.status.text())
+            return
+        if self.is_playing():
+            self.stop()
+        original = shown if shown is not None else text
+        self.correct_stop = threading.Event()
+        self.progress = QProgressDialog("Correction du texte par l'IA…", "Annuler", 0, 0, self)
+        self.progress.setWindowTitle("Lis-moi")
+        self.progress.setWindowModality(Qt.WindowModal)
+        self.progress.setMinimumDuration(0)
+        self.progress.setAutoReset(False)
+        self.progress.setAutoClose(False)
+        self.progress.canceled.connect(self.correct_stop.set)
+        self.progress.setValue(0)
+        stop = self.correct_stop
+        use_backup = key == APPLE and self.ai_panel.preference() == AUTO
+
+        def work() -> None:
+            try:
+                engine = self._engine(key)
+                backup = (lambda: self._engine(BUNDLED)) if use_backup and select_engine(BUNDLED)[0] else None
+                corrector = Corrector(engine, backup=backup)
+                result = corrector.correct(
+                    text, progress=lambda d, t: self.bridge.correct_progress.emit(d, t), stop=stop
+                )
+                self.bridge.correct_done.emit(result, original, "")
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                self.bridge.correct_done.emit(None, original, str(e))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_correct_progress(self, done: int, total: int) -> None:
+        p = self.progress
+        if p is not None:
+            p.setLabelText(f"Correction du texte par l'IA… passage {done} sur {total}")
+            p.setMaximum(total)
+            p.setValue(done)
+
+    def _on_correct_done(self, result, original: str, error: str) -> None:
+        self._close_progress()
+        if error or result is None:
+            self._error(
+                "Correction impossible",
+                "La correction IA n'a pas pu se faire. Le texte reste tel qu'il a été extrait.\n\n"
+                f"Détail : {error}",
+            )
+            return
+        if result.cancelled and not any(c.accepted for c in result.chunks):
+            self.statusBar().showMessage("Correction annulée.", 4000)
+            return
+        dlg = DiffDialog(original, result, self)
+        if dlg.exec() == QDialog.Accepted:
+            self.page.setPlainText(dlg.corrected_text())
+            self.statusBar().showMessage("Correction appliquée.", 5000)
+        else:
+            self.page.setPlainText(original)
+            self.statusBar().showMessage("Texte original conservé.", 5000)
+
     def closeEvent(self, e) -> None:  # noqa: N802
+        if self.correct_stop is not None:
+            self.correct_stop.set()
         if self.stop_event is not None:
             self.stop_event.set()
         if self.render_stop is not None:
