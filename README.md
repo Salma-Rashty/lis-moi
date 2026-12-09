@@ -14,6 +14,9 @@ chaque personnage d'un dialogue (mode **Dialogue**).
 
 ### Installer
 
+Lis-moi fonctionne sur un Mac avec puce Apple (M1 ou plus récent) et **macOS 26 (Tahoe) ou plus
+récent**. Il n'y a rien d'autre à installer : ni Xcode, ni Python, ni connexion Internet.
+
 1. Ouvrez le fichier **Lis-moi.dmg**.
 2. Faites glisser **Lis-moi** sur le dossier **Applications**.
 3. Ouvrez Lis-moi depuis le dossier Applications ou le Launchpad.
@@ -79,7 +82,14 @@ Le moteur se choisit dans la liste sous la case à cocher :
 | **Désactivé** | Seulement le nettoyage simple |
 
 La ligne « Actif : … » indique le moteur utilisé et, le cas échéant, pourquoi un autre n'est pas
-disponible. La première correction prend quelques secondes de plus, le temps de charger le modèle.
+disponible.
+
+**Au démarrage**, Lis-moi vérifie que la correction IA a tout ce qu'il lui faut. Si quelque chose
+manque (Apple Intelligence désactivée ou en cours de téléchargement, modèle intégré abîmé ou
+mémoire insuffisante), une fenêtre explique le problème et comment le régler. Le bouton **Ouvrir
+les Réglages** ouvre directement la bonne page des Réglages Système. Lis-moi continue de fonctionner
+en attendant : avec le modèle intégré, ou avec un simple nettoyage du texte. Cochez **Ne plus
+afficher ce message** pour ne plus voir cet avertissement (un autre problème sera quand même signalé).
 
 ### Dialogues reconnus
 
@@ -145,6 +155,13 @@ remove content.
   original and flagged in the review dialog.
 - **Review.** A diff dialog shows before and after, with the corrected side editable, and
   *Accepter* / *Garder l'original* buttons.
+- **Start-up check.** At launch, a background check (`correction/health.py`) asks Apple's model
+  whether it is available and loads the bundled model. Each problem (Apple Intelligence off, model
+  still downloading, Mac not eligible, bundled model missing, damaged or out of memory) gets a
+  French explanation, the fix, what Lis-moi does meanwhile and, where there is one, an *Ouvrir
+  les Réglages* button for the right System Settings pane. *Ne plus afficher ce message* hides
+  that problem for good; a different problem still shows. A file opened during the check is
+  corrected as soon as it ends.
 
 Evaluation on the noisy samples in `samples/noisy/` (full results in
 [docs/correction-eval.md](docs/correction-eval.md)):
@@ -166,15 +183,29 @@ uv run python scripts/eval_correction.py --engines rules apple auto bundled path
 
 ### Installing (for the person you send it to)
 
-Open `Lis-moi.dmg` and drag **Lis-moi** onto **Applications**. The app is not notarized, so the
+Lis-moi needs an Apple Silicon Mac with macOS 26 (Tahoe) or later. Open `Lis-moi.dmg` and drag
+**Lis-moi** onto **Applications**. The app is not notarized, so the
 first launch is blocked. Click **Done**/**OK** in the message, then open **System Settings →
 Privacy & Security**, scroll to **Security**, click **Open Anyway** next to "Lis-moi was
 blocked…", and confirm. This is only needed once.
 
 ### Building
 
-Requirements: a Mac with Apple Silicon (arm64), macOS 13 or later, Xcode (or the Command Line
-Tools, with Swift and CMake-capable compilers), and [uv](https://docs.astral.sh/uv/). Homebrew is not needed, and the system Python is never used.
+Requirements to build: a Mac with Apple Silicon (arm64), Xcode with the macOS 26 SDK or later
+(apple-fm-sdk is compiled with Swift), and [uv](https://docs.astral.sh/uv/).
+
+The app runs on **macOS 26.0 or later**, even when built on a newer macOS. Every compiled part
+targets 26.0: llama-cpp-python through `MACOSX_DEPLOYMENT_TARGET`/`CMAKE_OSX_DEPLOYMENT_TARGET`,
+and apple-fm-sdk through its Swift package (`.macOS(.v26)`; the few newer APIs it wraps are behind
+`#available` checks, weak-linked or back-deployed, and Lis-moi doesn't use them). `build.sh` fails
+if any binary in the app needs a newer macOS:
+
+```sh
+uv run python scripts/check_macos_target.py dist/Lis-moi.app --max 26.0
+```
+
+The target Mac needs neither Xcode nor the Command Line Tools: the app links only system
+libraries (FoundationModels, the Swift runtime in `/usr/lib/swift`, Metal) and what it bundles. Homebrew is not needed, and the system Python is never used.
 
 ```sh
 ./scripts/build.sh            # uv sync → download models → tests → PyInstaller → codesign → dmg
@@ -189,11 +220,11 @@ espeak-ng, llama.cpp, the voice models and the 1.6 GB correction model.
 by hand, export the same variables first:
 
 ```sh
-export MACOSX_DEPLOYMENT_TARGET=13.0
+export MACOSX_DEPLOYMENT_TARGET=26.0
 export CMAKE_ARGS="-DGGML_METAL=on -DGGML_METAL_EMBED_LIBRARY=on -DGGML_NATIVE=off \
   -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16 -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DLLAMA_BUILD_TESTS=off -DLLAMA_BUILD_EXAMPLES=off"
-uv sync
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0 -DLLAMA_BUILD_TESTS=off -DLLAMA_BUILD_EXAMPLES=off"
+uv sync --reinstall-package llama-cpp-python --no-cache   # uv would reuse an older build
 ``` It does not need anything
 installed on the target Mac, and it never connects to the internet.
 
@@ -203,12 +234,12 @@ Development:
 uv python install 3.12
 uv sync
 uv run python scripts/download_models.py   # into models/ (gitignored)
-uv run pytest                              # 79 tests
+uv run pytest                              # 96 tests
 uv run python -m lis_moi                   # run the app
 ```
 
 To check a built app end to end without the GUI (all samples, every voice, WAV and M4A export,
-and each correction engine):
+each correction engine and the start-up check):
 
 ```sh
 dist/Lis-moi.app/Contents/MacOS/Lis-moi --selftest samples /tmp/lismoi-out
@@ -225,7 +256,7 @@ dist/Lis-moi.app/Contents/MacOS/Lis-moi --selftest samples /tmp/lismoi-out
 | `src/lis_moi/pipeline.py`, `audio.py`, `player.py` | Utterances and pauses, WAV/M4A rendering (`afconvert`), streaming playback |
 | `src/lis_moi/correction/` | AI correction: engines (Apple, llama.cpp), prompt and schema, chunking and stitching, guard, rendering |
 | `src/lis_moi/app.py`, `correction_ui.py` | PySide6 user interface, correction settings and review dialog |
-| `scripts/` | `build.sh`, `download_models.py`, `eval_correction.py`, `make_icon.py`, `make_samples.py`, `make_noisy_samples.py` |
+| `scripts/` | `build.sh`, `check_macos_target.py`, `download_models.py`, `eval_correction.py`, `make_icon.py`, `make_samples.py`, `make_noisy_samples.py` |
 | `samples/` | Sample French dialogue, a PDF with one scanned page, an image; `noisy/` holds messy inputs with expected corrections |
 
 ### Adding a voice
