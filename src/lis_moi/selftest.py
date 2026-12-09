@@ -60,6 +60,44 @@ def run(samples: Path, out: Path) -> int:
 
     check("render WAV", lambda: render(".wav"))
     check("render M4A", lambda: render(".m4a"))
+
+    # AI correction: every available engine on a noisy sample
+    from .correction import Corrector, create_engine, select_engine
+    from .correction.engines import apple_status, bundled_status
+
+    noisy = samples / "noisy" / "train_de_nuit.pdf"
+    if noisy.exists():
+        raw = extract(noisy).raw_text
+        apple_ok, why = apple_status()
+        if apple_ok:
+            def apple_runs():
+                segs = create_engine("apple").correct("Il etait une fois. - Tu viens? demanda-t-il.")
+                if not segs:
+                    raise RuntimeError("no output")
+                return f"{len(segs)} segments"
+
+            check("correction engine apple runs", apple_runs)
+        else:
+            print(f"SKIP apple: {why}", flush=True)
+        bundled_ok, why = bundled_status()
+
+        def corrected(engine_key: str, backup: bool):
+            def run():
+                factory = (lambda: create_engine("bundled")) if backup and bundled_ok else None
+                r = Corrector(create_engine(engine_key), backup=factory).correct(raw)
+                if "vieille dame" not in r.text or "demanda Thomas" not in r.text:
+                    raise RuntimeError("correction not applied: " + "; ".join(c.reason for c in r.rejected))
+                return f"{len(r.chunks)} chunks, {len(r.rejected)} rejected, {r.seconds:.1f}s"
+            return run
+
+        if bundled_ok:
+            check("correction bundled", corrected("bundled", False))
+        else:
+            print(f"SKIP bundled: {why}", flush=True)
+        key, _ = select_engine("auto")
+        if key:
+            check(f"correction auto ({key}{' + backup' if key == 'apple' else ''})", corrected(key, True))
+    print(f"engine (auto): {select_engine('auto')}", flush=True)
     print("SELFTEST", "PASSED" if failures == 0 else f"FAILED ({failures})", flush=True)
     return 0 if failures == 0 else 1
 

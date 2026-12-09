@@ -4,7 +4,7 @@
 import json
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, copy_metadata
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH)
 SRC = ROOT / "src"
@@ -23,6 +23,8 @@ if any(v["engine"] == "kokoro" for v in catalog["voices"]):
 for v in catalog["voices"]:
     if v["engine"] == "piper":
         model_files |= {f"{v['model']}.onnx", f"{v['model']}.onnx.json"}
+if catalog.get("corrector"):  # GGUF model for AI text correction (llama.cpp)
+    model_files.add(catalog["corrector"]["file"])
 missing = [f for f in sorted(model_files) if not (MODELS / f).exists()]
 if missing:
     raise SystemExit(f"Missing model files {missing}: run `uv run python scripts/download_models.py`")
@@ -46,9 +48,23 @@ for dist in ("kokoro-onnx", "onnxruntime", "phonemizer", "piper-tts", "numpy"):
     datas += copy_metadata(dist)
 
 binaries = collect_dynamic_libs("espeakng_loader")
+# llama.cpp (Metal, shaders embedded) and Apple's Foundation Models bridge are loaded with
+# ctypes from <package>/lib, so they must keep that layout.
+binaries += collect_dynamic_libs("llama_cpp")
+binaries += [(src, dst) for src, dst in collect_dynamic_libs("apple_fm_sdk") if src.endswith(".dylib")]
 
 hiddenimports = [
     "lis_moi.selftest",
+    *collect_submodules("lis_moi.correction"),
+    "lis_moi.correction_ui",
+    "llama_cpp",
+    "llama_cpp.llama_chat_format",
+    "llama_cpp.llama_grammar",
+    "jinja2",
+    *collect_submodules("apple_fm_sdk"),
+    "rapidfuzz",
+    "rapidfuzz.distance.Levenshtein",
+    "rapidfuzz.fuzz",
     "piper_tts.espeakbridge",
     "piper_tts.phonemize_espeak",
     "onnxruntime",
@@ -74,6 +90,7 @@ hiddenimports = [
 excludes = [
     "tkinter", "matplotlib", "IPython", "pytest", "PyInstaller",
     "flask", "werkzeug",  # piper's optional HTTP server
+    "llama_cpp.server", "fastapi", "uvicorn", "sse_starlette", "starlette_context", "pydantic_settings",
     "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuickWidgets",
     "PySide6.QtMultimedia", "PySide6.QtOpenGL", "PySide6.QtOpenGLWidgets", "PySide6.QtPdf",
     "PySide6.QtSvg", "PySide6.QtDBus", "PySide6.QtConcurrent", "PySide6.QtSql", "PySide6.QtTest",
