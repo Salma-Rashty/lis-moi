@@ -38,6 +38,6 @@
   ],
   "defaults": {
     "narrator": "siwis",
-    "dialogue": ["tom", "siwis", "pierre", "jessica"]
+    "dialogue": ["tom", "jessica", "pierre", "siwis"]
   }
 }
