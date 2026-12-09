@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QComboBox,
-    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -49,7 +48,7 @@ from . import __version__, paths
 from .cleaning import clean_text
 from .correction import APPLE, AUTO, BUNDLED, DISABLED, Corrector, create_engine
 from .correction.health import Health, diagnose
-from .correction_ui import CorrectionPanel, DiffDialog, NoticeDialog, notices_to_show
+from .correction_ui import CorrectionPanel, NoticeDialog, ResultBanner, notices_to_show
 from .dialogue import parse_dialogue
 from .extract import SUPPORTED, ExtractError, extract
 from .pipeline import MODE_DIALOGUE, MODE_NARRATOR, Synthesizer, Utterance, build_utterances
@@ -82,6 +81,8 @@ QPlainTextEdit#page {{
 QPlainTextEdit#page[readOnly="true"] {{ background: #FCFCFD; }}
 QFrame#sidebar {{ background: {PAGE}; border: 1px solid {LINE}; border-radius: 10px; }}
 QFrame#transport {{ background: {PAGE}; border-top: 1px solid {LINE}; }}
+QFrame#aiBanner {{ background: #EEF4F7; border: 1px solid #CFE0E7; border-radius: 9px; }}
+QPushButton#flat {{ border: none; background: transparent; color: {MUTED}; padding: 4px; }}
 QPushButton {{
     background: {PAGE}; border: 1px solid {LINE}; border-radius: 7px; padding: 6px 12px;
 }}
@@ -306,6 +307,8 @@ class MainWindow(QMainWindow):
         left.setSpacing(12)
         self.drop = DropZone()
         left.addWidget(self.drop)
+        self.ai_banner = ResultBanner()
+        left.addWidget(self.ai_banner)
 
         self.page = PageEdit()
         self.page.setObjectName("page")
@@ -383,7 +386,7 @@ class MainWindow(QMainWindow):
         sl.addWidget(scroll, 100)
         sl.addStretch(1)  # keeps the sidebar packed at the top when the speakers list is hidden
 
-        sl.addWidget(self._title("Correction du texte"))
+        sl.addWidget(self._title("Mise en forme du dialogue"))
         self.ai_panel = CorrectionPanel()
         sl.addWidget(self.ai_panel)
         body.addWidget(side)
@@ -458,13 +461,14 @@ class MainWindow(QMainWindow):
         b.correct_done.connect(self._on_correct_done)
         self.ai_panel.settingsChanged.connect(lambda: self.refresh_ai_status())
         self.ai_panel.correctRequested.connect(lambda: self.start_correction(self.page.toPlainText()))
+        self.ai_banner.restoreRequested.connect(self._restore_original)
         self.drop.fileDropped.connect(self.load_file)
         self.drop.openClicked.connect(self.open_dialog)
         self.page.fileDropped.connect(self.load_file)
         self.page.textChanged.connect(self._on_text_changed)
         self.paste_btn.clicked.connect(self.paste_text)
         self.clean_btn.clicked.connect(self.clean_current)
-        self.clear_btn.clicked.connect(lambda: self.page.setPlainText(""))
+        self.clear_btn.clicked.connect(lambda: (self.page.setPlainText(""), self.ai_banner.hide()))
         self.mode_group.buttonToggled.connect(lambda *_: self._refresh_speakers())
         self.narrator_picker.previewRequested.connect(self.preview_voice)
         self.play_btn.clicked.connect(self.toggle_play)
@@ -876,16 +880,16 @@ class MainWindow(QMainWindow):
         if box.clickedButton() is show:
             subprocess.run(["/usr/bin/open", "-R", path], check=False)
 
-    # ------------------------------------------------------------------ AI correction
+    # ------------------------------------------------------------------ AI dialogue formatting
 
     def refresh_ai_status(self, startup: bool = False) -> None:
-        """Check what AI correction needs, in the background. With the toggle on, the bundled
+        """Check what AI formatting needs, in the background. With the toggle on, the bundled
         model is really loaded (and kept), so a model that can't start is caught now and the
-        first correction is quicker. At start-up, problems are explained in a notice."""
+        first formatting is quicker. At start-up, problems are explained in a notice."""
         pref = self.ai_panel.preference()
         load = self.ai_panel.toggle.isChecked() and pref != DISABLED
         self.ai_checking = True
-        self.ai_panel.status.setText("Vérification de la correction IA…")
+        self.ai_panel.status.setText("Vérification de la mise en forme IA…")
         self.ai_panel.button.setEnabled(False)
 
         def work() -> None:
@@ -893,7 +897,7 @@ class MainWindow(QMainWindow):
                 health = diagnose(pref, load_bundled=(lambda: self._engine(BUNDLED)) if load else None)
             except Exception as e:  # noqa: BLE001
                 traceback.print_exc()
-                health = Health(pref, None, f"Correction IA indisponible ({e})")
+                health = Health(pref, None, f"Mise en forme IA indisponible ({e})")
             self.bridge.ai_status.emit(health, startup)
 
         threading.Thread(target=work, daemon=True).start()
@@ -937,11 +941,12 @@ class MainWindow(QMainWindow):
             self.refresh_ai_status()
 
     def _auto_correct(self, text: str, shown: str) -> None:
+        self.ai_banner.hide()  # a new text: the last result's banner no longer applies
         if not self.ai_panel.auto_enabled():
             return
         if self.ai_checking:
             self._pending_correction = (text, shown)  # starts when the check is done
-            self.statusBar().showMessage("La correction IA démarre dans un instant…", 5000)
+            self.statusBar().showMessage("La mise en forme IA démarre dans un instant…", 5000)
         elif self.ai_engine_key:
             self.start_correction(text, shown=shown)
 
@@ -954,17 +959,18 @@ class MainWindow(QMainWindow):
 
     def start_correction(self, text: str, shown: str | None = None) -> None:
         if not text.strip():
-            self._error("Rien à corriger", "Ouvrez un fichier ou collez un texte d'abord.")
+            self._error("Rien à mettre en forme", "Ouvrez un fichier ou collez un texte d'abord.")
             return
         key = self.ai_engine_key
         if key is None:
-            self._error("Correction IA indisponible", self.ai_panel.status.text())
+            self._error("Mise en forme IA indisponible", self.ai_panel.status.text())
             return
         if self.is_playing():
             self.stop()
         original = shown if shown is not None else text
         self.correct_stop = threading.Event()
-        self.progress = QProgressDialog("Correction du texte par l'IA…", "Annuler", 0, 0, self)
+        self.ai_banner.hide()
+        self.progress = QProgressDialog("Mise en forme du dialogue…", "Annuler", 0, 0, self)
         self.progress.setWindowTitle("Lis-moi")
         self.progress.setWindowModality(Qt.WindowModal)
         self.progress.setMinimumDuration(0)
@@ -973,15 +979,17 @@ class MainWindow(QMainWindow):
         self.progress.canceled.connect(self.correct_stop.set)
         self.progress.setValue(0)
         stop = self.correct_stop
-        bundled_ok = self.ai_health is not None and not any(
-            p.code.startswith("bundled") for p in self.ai_health.problems
+        health = self.ai_health
+        backup_key = (
+            health.backup
+            if health is not None and health.engine == key and self.ai_panel.preference() == AUTO
+            else None
         )
-        use_backup = key == APPLE and self.ai_panel.preference() == AUTO and bundled_ok
 
         def work() -> None:
             try:
                 engine = self._engine(key)
-                backup = (lambda: self._engine(BUNDLED)) if use_backup else None
+                backup = (lambda: self._engine(backup_key)) if backup_key else None
                 corrector = Corrector(engine, backup=backup)
                 result = corrector.correct(
                     text, progress=lambda d, t: self.bridge.correct_progress.emit(d, t), stop=stop
@@ -996,7 +1004,7 @@ class MainWindow(QMainWindow):
     def _on_correct_progress(self, done: int, total: int) -> None:
         p = self.progress
         if p is not None:
-            p.setLabelText(f"Correction du texte par l'IA… passage {done} sur {total}")
+            p.setLabelText(f"Mise en forme du dialogue… passage {done} sur {total}")
             p.setMaximum(total)
             p.setValue(done)
 
@@ -1004,21 +1012,34 @@ class MainWindow(QMainWindow):
         self._close_progress()
         if error or result is None:
             self._error(
-                "Correction impossible",
-                "La correction IA n'a pas pu se faire. Le texte reste tel qu'il a été extrait.\n\n"
+                "Mise en forme impossible",
+                "La mise en forme IA n'a pas pu se faire. Le texte reste tel qu'il a été extrait.\n\n"
                 f"Détail : {error}",
             )
             return
         if result.cancelled and not any(c.accepted for c in result.chunks):
-            self.statusBar().showMessage("Correction annulée.", 4000)
+            self.statusBar().showMessage("Mise en forme annulée.", 4000)
             return
-        dlg = DiffDialog(original, result, self)
-        if dlg.exec() == QDialog.Accepted:
-            self.page.setPlainText(dlg.corrected_text())
-            self.statusBar().showMessage("Correction appliquée.", 5000)
-        else:
-            self.page.setPlainText(original)
-            self.statusBar().showMessage("Texte original conservé.", 5000)
+        if self.page.toPlainText() != original:
+            return  # the user changed the text meanwhile: keep their version
+        self._ai_original = original
+        # One edit in the page, so ⌘Z (or the banner's button) brings the original back.
+        cur = QTextCursor(self.page.document())
+        cur.select(QTextCursor.Document)
+        cur.insertText(result.text)
+        self.page.moveCursor(QTextCursor.Start)
+        if result.speakers:
+            self.mode_dialogue.setChecked(True)  # voices are given to the names found
+        self._refresh_speakers()
+        self.ai_banner.show_result(result)
+        self.statusBar().showMessage("Texte mis en forme : vous pouvez le modifier avant la lecture.", 6000)
+
+    def _restore_original(self) -> None:
+        if getattr(self, "_ai_original", None) is not None:
+            self.page.setPlainText(self._ai_original)
+            self._refresh_speakers()
+        self.ai_banner.hide()
+        self.statusBar().showMessage("Texte d'origine rétabli.", 4000)
 
     def closeEvent(self, e) -> None:  # noqa: N802
         if self.correct_stop is not None:

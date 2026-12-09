@@ -1,26 +1,20 @@
-"""Qt pieces for AI correction: the sidebar panel, the before/after review dialog and the
-start-up notice when something the correction needs is missing."""
+"""Qt pieces for AI dialogue formatting: the sidebar panel, the banner shown over the text
+after formatting, and the start-up notice when something the AI needs is missing."""
 
 from __future__ import annotations
 
-import difflib
-import re
-
 from html import escape as _escape
 
-from PySide6.QtCore import QSettings, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QTextCharFormat, QTextCursor
+from PySide6.QtCore import QSettings, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
-    QPlainTextEdit,
     QPushButton,
-    QSplitter,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -28,69 +22,11 @@ from PySide6.QtWidgets import (
 from .correction import AUTO, CHOICES, DISABLED, CorrectionResult
 from .correction.health import Health, Problem
 
-ADDED = "#CDEFD6"  # green: corrected / added text
-REMOVED = "#F8D0CF"  # red: removed text (in the original)
-KEPT = "#FCE3B6"  # orange: passage the guard refused, left as it was
 MUTED = "#677489"
 
 
-def _qt_pos(text: str, i: int) -> int:
-    if all(ord(c) < 0x10000 for c in text[:i]):
-        return i
-    return len(text[:i].encode("utf-16-le")) // 2
-
-
-def _tokens(text: str) -> list[str]:
-    return re.findall(r"\s+|[^\W_]+|[^\w\s]|_", text)
-
-
-def diff_ranges(a: str, b: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]], int]:
-    """Character ranges removed from a and added in b (word-level diff), and the change count."""
-    ta, tb = _tokens(a), _tokens(b)
-    oa = [0]
-    for t in ta:
-        oa.append(oa[-1] + len(t))
-    ob = [0]
-    for t in tb:
-        ob.append(ob[-1] + len(t))
-    removed, added, changes = [], [], 0
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, ta, tb, autojunk=False).get_opcodes():
-        if tag == "equal":
-            continue
-        # whitespace-only differences (line layout) are not worth a highlight
-        if "".join(ta[i1:i2]).strip() == "" and "".join(tb[j1:j2]).strip() == "":
-            continue
-        changes += 1
-        for (s, e), src, out in (((oa[i1], oa[i2]), a, removed), ((ob[j1], ob[j2]), b, added)):
-            while s < e and src[s].isspace():
-                s += 1
-            while e > s and src[e - 1].isspace():
-                e -= 1
-            if e > s:
-                out.append((s, e))
-    return removed, added, changes
-
-
-def _selections(edit, text: str, ranges: list[tuple[int, int]], color: str, strike: bool = False) -> list:
-    out = []
-    for s, e in ranges:
-        sel = QTextEdit.ExtraSelection()
-        fmt = QTextCharFormat()
-        fmt.setBackground(QColor(color))
-        fmt.setForeground(QColor("#1F2A37"))
-        if strike:
-            fmt.setFontStrikeOut(True)
-        sel.format = fmt
-        cur = QTextCursor(edit.document())
-        cur.setPosition(_qt_pos(text, s))
-        cur.setPosition(_qt_pos(text, e), QTextCursor.KeepAnchor)
-        sel.cursor = cur
-        out.append(sel)
-    return out
-
-
 class CorrectionPanel(QWidget):
-    """Sidebar section: toggle, engine choice, status line and a "Corriger le texte" button."""
+    """Sidebar section: toggle, engine choice, status line and a "Mettre en dialogue" button."""
 
     correctRequested = Signal()
     settingsChanged = Signal()
@@ -102,10 +38,11 @@ class CorrectionPanel(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
 
-        self.toggle = QCheckBox("✨ Correction IA")
+        self.toggle = QCheckBox("✨ Mise en forme IA")
         self.toggle.setToolTip(
-            "Corrige automatiquement le texte après l'ouverture d'un fichier : erreurs de reconnaissance, "
-            "accents, ponctuation et mise en forme des dialogues. Tout se fait sur ce Mac, sans Internet."
+            "Après l'ouverture d'un fichier, met le texte en forme de dialogue : une ligne par réplique, "
+            "« Nom : texte », le récit au narrateur, sans numéros de page ni symboles parasites. "
+            "Les mots ne sont pas modifiés. Tout se fait sur ce Mac, sans Internet."
         )
         self.toggle.setChecked(self.settings.value("ai/enabled", True, type=bool))
         lay.addWidget(self.toggle)
@@ -125,8 +62,8 @@ class CorrectionPanel(QWidget):
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
 
-        self.button = QPushButton("Corriger le texte")
-        self.button.setToolTip("Corrige le texte affiché avec l'IA, puis montre les changements")
+        self.button = QPushButton("Mettre en dialogue")
+        self.button.setToolTip("Met le texte affiché en forme de dialogue, une réplique par ligne")
         lay.addWidget(self.button)
 
         self.toggle.toggled.connect(self._changed)
@@ -149,99 +86,55 @@ class CorrectionPanel(QWidget):
         self.button.setEnabled(engine_key is not None)
 
 
-class DiffDialog(QDialog):
-    """Before/after review. The corrected side is editable; returns the text to keep."""
+class ResultBanner(QFrame):
+    """Shown above the text after AI formatting: what was done, and a way back."""
 
-    def __init__(self, original: str, result: CorrectionResult, parent=None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Vérifier la correction")
-        self.resize(1100, 700)
-        self.original = original
-        self.result = result
-        self.kept_ranges_text = [c.corrected for c in result.rejected if c.corrected.strip()]
+    restoreRequested = Signal()
 
-        lay = QVBoxLayout(self)
-        removed, added, changes = diff_ranges(original, result.text)
-        summary = f"<b>{changes} correction{'s' if changes != 1 else ''}</b> · moteur : {result.engine} · {result.seconds:.0f} s"
-        if result.rejected:
-            n = len(result.rejected)
-            what = "1 passage a été laissé tel quel" if n == 1 else f"{n} passages ont été laissés tels quels"
-            summary += (
-                f"<br><span style='color:#9A5B00'>{what} par sécurité : "
-                "la correction proposée changeait trop le texte.</span>"
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("aiBanner")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 8, 8, 8)
+        lay.setSpacing(10)
+        self.label = QLabel("")
+        self.label.setWordWrap(True)
+        self.label.setTextFormat(Qt.RichText)
+        lay.addWidget(self.label, 1)
+        self.restore = QPushButton("Revenir au texte d'origine")
+        self.restore.setToolTip("Remet le texte tel qu'il était avant la mise en forme (⌘Z aussi)")
+        self.restore.clicked.connect(self.restoreRequested)
+        lay.addWidget(self.restore)
+        self.close_btn = QPushButton("✕")
+        self.close_btn.setObjectName("flat")
+        self.close_btn.setFixedWidth(30)
+        self.close_btn.setToolTip("Masquer")
+        self.close_btn.clicked.connect(self.hide)
+        lay.addWidget(self.close_btn)
+        self.hide()
+
+    def show_result(self, result: CorrectionResult) -> None:
+        people = result.speakers
+        if people:
+            who = ", ".join(escape(p) for p in people)
+            head = f"<b>✨ Dialogue mis en forme</b> : {len(people)} personnage{'s' if len(people) > 1 else ''} ({who})."
+        else:
+            head = "<b>✨ Texte mis en forme</b> : aucun dialogue trouvé, tout sera lu par le narrateur."
+        notes = ["Relisez et corrigez si besoin : changez un nom avant « : » pour changer de voix."]
+        failed = [c for c in result.rejected if c.reason != "annulé"]
+        if failed:
+            n = len(failed)
+            notes.append(
+                f"<span style='color:#9A5B00'>{n} passage{'s' if n > 1 else ''} mis en forme sans l'IA "
+                "(règles simples) : vérifiez qui parle.</span>"
             )
         if result.cancelled:
-            summary += "<br>Correction interrompue : la fin du texte n'a pas été corrigée."
-        head = QLabel(summary)
-        head.setWordWrap(True)
-        lay.addWidget(head)
-        legend = QLabel(
-            f"<span style='background:{ADDED}'>&nbsp;corrigé&nbsp;</span>&nbsp;&nbsp;"
-            f"<span style='background:{REMOVED}'>&nbsp;retiré&nbsp;</span>&nbsp;&nbsp;"
-            f"<span style='background:{KEPT}'>&nbsp;laissé tel quel&nbsp;</span>&nbsp;&nbsp;"
-            f"<span style='color:{MUTED}'>Vous pouvez modifier le texte corrigé avant d'accepter.</span>"
-        )
-        lay.addWidget(legend)
-
-        split = QSplitter(Qt.Horizontal)
-        left = QWidget()
-        ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 0, 0)
-        ll.addWidget(QLabel("<b>Avant</b>"))
-        self.before = QPlainTextEdit(original)
-        self.before.setReadOnly(True)
-        ll.addWidget(self.before)
-        right = QWidget()
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(0, 0, 0, 0)
-        rl.addWidget(QLabel("<b>Après</b> (modifiable)"))
-        self.after = QPlainTextEdit(result.text)
-        rl.addWidget(self.after)
-        split.addWidget(left)
-        split.addWidget(right)
-        lay.addWidget(split, 1)
-        font = QFont("Charter")
-        font.setPointSize(15)
-        for w in (self.before, self.after):
-            w.setFont(font)
-            w.setLineWrapMode(QPlainTextEdit.WidgetWidth)
-
-        buttons = QDialogButtonBox()
-        self.keep_btn = QPushButton("Garder l'original")
-        self.accept_btn = QPushButton("Accepter")
-        self.accept_btn.setObjectName("primary")
-        self.accept_btn.setDefault(True)
-        buttons.addButton(self.keep_btn, QDialogButtonBox.RejectRole)
-        buttons.addButton(self.accept_btn, QDialogButtonBox.AcceptRole)
-        self.keep_btn.clicked.connect(self.reject)
-        self.accept_btn.clicked.connect(self.accept)
-        lay.addWidget(buttons)
-
-        self._timer = QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.setInterval(400)
-        self._timer.timeout.connect(self._highlight)
-        self.after.textChanged.connect(self._timer.start)
-        self._highlight(removed, added)
-
-    def _highlight(self, removed=None, added=None) -> None:
-        after = self.after.toPlainText()
-        if removed is None:
-            if len(after) > 200_000:  # very long texts: skip live re-highlighting
-                return
-            removed, added, _ = diff_ranges(self.original, after)
-        kept = []
-        for piece in self.kept_ranges_text:
-            i = after.find(piece)
-            if i >= 0:
-                kept.append((i, i + len(piece)))
-        self.before.setExtraSelections(_selections(self.before, self.original, removed, REMOVED, strike=True))
-        self.after.setExtraSelections(
-            _selections(self.after, after, kept, KEPT) + _selections(self.after, after, added, ADDED)
-        )
-
-    def corrected_text(self) -> str:
-        return self.after.toPlainText()
+            notes.append("Mise en forme interrompue : la fin du texte a été découpée sans l'IA.")
+        if result.removed:
+            shown = ", ".join(f"« {escape(r)} »" for r in result.removed[:3])
+            notes.append(f"Retiré : {shown}{'…' if len(result.removed) > 3 else ''}.")
+        self.label.setText(head + "<br>" + "<br>".join(notes))
+        self.show()
 
 
 # ---------------------------------------------------------------- start-up notice
@@ -272,13 +165,13 @@ def escape(text: str) -> str:
 
 
 class NoticeDialog(QDialog):
-    """Explains what AI correction is missing, how to fix it, and what Lis-moi does meanwhile."""
+    """Explains what AI formatting is missing, how to fix it, and what Lis-moi does meanwhile."""
 
     def __init__(self, health: Health, problems: list[Problem], settings: QSettings, parent=None) -> None:
         super().__init__(parent)
         self.settings = settings
         self.problems = problems
-        self.setWindowTitle("Correction IA")
+        self.setWindowTitle("Mise en forme IA")
         self.setMinimumWidth(500)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 22, 24, 18)
