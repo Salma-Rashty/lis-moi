@@ -148,7 +148,7 @@ app = BUNDLE(
         "CFBundleVersion": VERSION,
         "CFBundleDevelopmentRegion": "fr",
         "CFBundleLocalizations": ["fr"],
-        "LSMinimumSystemVersion": "13.0",
+        "LSMinimumSystemVersion": "26.0",
         "LSApplicationCategoryType": "public.app-category.education",
         "LSArchitecturePriority": ["arm64"],
         "NSHighResolutionCapable": True,

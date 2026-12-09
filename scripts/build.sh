@@ -21,13 +21,26 @@ command -v uv >/dev/null || { echo "uv is required: https://docs.astral.sh/uv/" 
 
 step "Python 3.12 and dependencies (uv)"
 uv python install 3.12
-# llama-cpp-python is compiled from source: Metal on, generic Apple-Silicon CPU code (runs on
-# M1 and later, not just the build machine) and macOS 13 as the minimum version.
-export MACOSX_DEPLOYMENT_TARGET=13.0
+# The app targets macOS 26.0 (Tahoe) and later, even when built on a newer macOS.
+# Everything compiled here uses that target:
+#  - llama-cpp-python, from source: Metal on, generic Apple-Silicon CPU code (M1 and later,
+#    not just the build machine);
+#  - apple-fm-sdk: its Swift package declares .macOS(.v26); APIs from later SDKs are behind
+#    #available checks and weak-linked.
+MACOS_TARGET=26.0
+export MACOSX_DEPLOYMENT_TARGET=$MACOS_TARGET
 export CMAKE_ARGS="-DGGML_METAL=on -DGGML_METAL_EMBED_LIBRARY=on -DGGML_NATIVE=off \
   -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16 -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DLLAMA_BUILD_TESTS=off -DLLAMA_BUILD_EXAMPLES=off"
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=$MACOS_TARGET -DLLAMA_BUILD_TESTS=off -DLLAMA_BUILD_EXAMPLES=off"
 uv sync --frozen
+# uv reuses a cached build of llama-cpp-python even if the flags changed: rebuild it when its
+# libraries were compiled for another macOS version.
+LLAMA_LIB="$(uv run python -c 'import llama_cpp, pathlib; print(pathlib.Path(llama_cpp.__file__).parent / "lib")')"
+if ! uv run python scripts/check_macos_target.py "$LLAMA_LIB" --exact "$MACOS_TARGET" -q 2>/dev/null; then
+  echo "rebuilding llama-cpp-python for macOS $MACOS_TARGET"
+  uv sync --frozen --reinstall-package llama-cpp-python --no-cache
+  uv run python scripts/check_macos_target.py "$LLAMA_LIB" --exact "$MACOS_TARGET"
+fi
 
 step "Models"
 uv run python scripts/download_models.py
@@ -45,6 +58,9 @@ fi
 step "PyInstaller"
 rm -rf build "$APP"
 uv run pyinstaller --noconfirm --clean --log-level WARN Lis-moi.spec
+
+step "Minimum macOS version of every binary (must be <= $MACOS_TARGET)"
+uv run python scripts/check_macos_target.py "$APP" --max "$MACOS_TARGET"
 
 step "Ad-hoc code signature"
 # Extended attributes (e.g. quarantine, Finder info) make codesign fail.
