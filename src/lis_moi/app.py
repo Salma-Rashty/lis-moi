@@ -886,6 +886,10 @@ class LisMoiApp(QApplication):
 
 
 def main() -> int:
+    if len(sys.argv) >= 4 and sys.argv[1] == "--selftest":
+        from .selftest import run
+
+        return run(Path(sys.argv[2]), Path(sys.argv[3]))
     os.environ.setdefault("QT_MAC_WANTS_LAYER", "1")
     app = LisMoiApp(sys.argv)
     app.setApplicationName("Lis-moi")
