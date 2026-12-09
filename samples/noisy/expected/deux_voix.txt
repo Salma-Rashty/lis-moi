@@ -1,0 +1,6 @@
+Personne 1 : Tu as pris les clés ?
+Personne 2 : Lesquelles ?
+Personne 1 : Celles de la voiture, évidemment.
+Personne 2 : Ah non, je croyais que tu les avais.
+Personne 1 : Super. On fait comment, maintenant ?
+Personne 2 : On appelle ton frère.

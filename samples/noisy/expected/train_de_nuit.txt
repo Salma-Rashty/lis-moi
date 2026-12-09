@@ -1,10 +1,12 @@
-Le train de nuit
+Narrateur : Le train de nuit
 
-Le train quitta la gare de Lyon à vingt-deux heures. Dans le compartiment, une vieille dame tricotait une écharpe rouge.
+Narrateur : Le train quitta la gare de Lyon a vingt-deux heures. Dans le compartiment, une vieille dame tricotait une echarpe rouge.
 
-— Vous allez loin ? demanda Thomas.
-— Jusqu'à Nice. Mon fils m'attend là-bas.
-— Moi aussi, je descends à Nice ! Quelle coïncidence.
-— Alors nous ferons le voyage ensemble, dit-elle avec un sourire.
+Thomas : Vous allez loin ?
+Narrateur : demanda Thomas.
+Personne 1 : Jusqu'a Nice. Mon fils m'attend la-bas.
+Thomas : Moi aussi, je descends a Nice ! Quelle coincidence.
+Personne 1 : Alors nous ferons le voyage ensemble,
+Narrateur : dit-elle avec un sourire.
 
-Le contrôleur passa vérifier les billets, et le silence revint dans le wagon.
+Narrateur : Le controleur passa verifier les billets, et le silence revint dans le wagon.

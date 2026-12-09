@@ -1,6 +1,6 @@
-ACTE I, SCÈNE 1
+Narrateur : ACTE I, SCENE 1
 
-Marie : Tu es déjà là ?
+Marie : Tu es deja la ?
 Paul : Depuis une heure. Je t'attendais.
-Marie : Pardon. Le métro était bloqué.
+Marie : Pardon. Le metro etait bloque.
 Paul : Ce n'est rien. Assieds-toi.
