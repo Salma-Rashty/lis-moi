@@ -98,6 +98,19 @@ def run(samples: Path, out: Path) -> int:
         if key:
             check(f"correction auto ({key}{' + backup' if key == 'apple' else ''})", corrected(key, True))
     print(f"engine (auto): {select_engine('auto')}", flush=True)
+
+    # Start-up check, as the app runs it (with the bundled model really loaded)
+    from .correction.engines import LlamaEngine, macos_version
+    from .correction.health import diagnose
+
+    def startup_check():
+        h = diagnose("auto", load_bundled=lambda: LlamaEngine().close())
+        if any(p.code.startswith("bundled") for p in h.problems):
+            raise RuntimeError("; ".join(f"{p.title} ({p.detail})" for p in h.problems))
+        notes = ", ".join(p.code for p in h.problems) or "no problem"
+        return f"macOS {'.'.join(map(str, macos_version()))}: {h.engine}, {notes}"
+
+    check("start-up check (auto)", startup_check)
     print("SELFTEST", "PASSED" if failures == 0 else f"FAILED ({failures})", flush=True)
     return 0 if failures == 0 else 1
 

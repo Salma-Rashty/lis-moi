@@ -41,30 +41,67 @@ class Engine:
 # ---------------------------------------------------------------- Apple
 
 
-def apple_status() -> tuple[bool, str]:
-    """(available, French reason when not)."""
-    major = int((platform.mac_ver()[0] or "0").split(".")[0])
-    if major < 26:
-        return False, "macOS 26 requis pour Apple Intelligence"
+# Why Apple's model can't be used: stable codes (used by the start-up notice) and short labels.
+APPLE_OLD_MACOS = "apple_old_macos"
+APPLE_MISSING = "apple_missing"
+APPLE_NOT_ENABLED = "apple_not_enabled"
+APPLE_NOT_ELIGIBLE = "apple_not_eligible"
+APPLE_NOT_READY = "apple_not_ready"
+APPLE_ERROR = "apple_error"
+
+APPLE_REASONS = {
+    APPLE_OLD_MACOS: "macOS 26 requis pour Apple Intelligence",
+    APPLE_MISSING: "Apple Intelligence indisponible sur ce Mac",
+    APPLE_NOT_ENABLED: "Apple Intelligence non activé",
+    APPLE_NOT_ELIGIBLE: "Mac non compatible avec Apple Intelligence",
+    APPLE_NOT_READY: "Modèle Apple en cours de téléchargement",
+    APPLE_ERROR: "Apple Intelligence indisponible",
+}
+
+# The app requires macOS 26.0. Anything newer that apple-fm-sdk offers (macOS 26.4 token counts,
+# macOS 27 attachments and model variants) is not used here.
+APPLE_MIN_MACOS = 26
+
+
+def macos_version() -> tuple[int, int]:
+    parts = (platform.mac_ver()[0] or "0").split(".") + ["0"]
     try:
+        return int(parts[0]), int(parts[1])
+    except ValueError:
+        return 0, 0
+
+
+def apple_check() -> tuple[bool, str | None, str]:
+    """(available, reason code or None, technical detail)."""
+    if macos_version()[0] < APPLE_MIN_MACOS:
+        return False, APPLE_OLD_MACOS, platform.mac_ver()[0]
+    try:
+        # Imported lazily: the library links FoundationModels.framework (macOS 26+).
         import apple_fm_sdk as fm
-    except Exception:  # noqa: BLE001 - ImportError, OSError when the framework is missing
-        return False, "Apple Intelligence indisponible sur ce Mac"
+    except Exception as e:  # noqa: BLE001 - ImportError, OSError when the framework is missing
+        return False, APPLE_MISSING, str(e)
     try:
         model = fm.SystemLanguageModel(
             guardrails=fm.SystemLanguageModelGuardrails.PERMISSIVE_CONTENT_TRANSFORMATIONS
         )
         ok, reason = model.is_available()
     except Exception as e:  # noqa: BLE001
-        return False, f"Apple Intelligence indisponible ({e})"
+        return False, APPLE_ERROR, str(e)
     if ok:
-        return True, ""
+        return True, None, ""
     R = fm.SystemLanguageModelUnavailableReason
-    return False, {
-        R.APPLE_INTELLIGENCE_NOT_ENABLED: "Apple Intelligence non activé",
-        R.DEVICE_NOT_ELIGIBLE: "Mac non compatible avec Apple Intelligence",
-        R.MODEL_NOT_READY: "Modèle Apple en cours de téléchargement",
-    }.get(reason, "Apple Intelligence indisponible")
+    code = {
+        R.APPLE_INTELLIGENCE_NOT_ENABLED: APPLE_NOT_ENABLED,
+        R.DEVICE_NOT_ELIGIBLE: APPLE_NOT_ELIGIBLE,
+        R.MODEL_NOT_READY: APPLE_NOT_READY,
+    }.get(reason, APPLE_ERROR)
+    return False, code, getattr(reason, "name", str(reason))
+
+
+def apple_status() -> tuple[bool, str]:
+    """(available, French reason when not)."""
+    ok, code, _ = apple_check()
+    return ok, "" if ok else APPLE_REASONS[code]
 
 
 class AppleEngine(Engine):
@@ -140,15 +177,41 @@ def bundled_path() -> Path | None:
     return paths.models_dir() / info.file if info else None
 
 
-def bundled_status() -> tuple[bool, str]:
+BUNDLED_MISSING = "bundled_missing"
+BUNDLED_RUNTIME = "bundled_runtime"
+BUNDLED_LOAD = "bundled_load"
+
+BUNDLED_REASONS = {
+    BUNDLED_MISSING: "modèle intégré absent",
+    BUNDLED_RUNTIME: "moteur llama.cpp indisponible",
+    BUNDLED_LOAD: "le modèle intégré n'a pas pu démarrer",
+}
+
+# A GGUF file starts with these bytes; a truncated or damaged download usually doesn't.
+GGUF_MAGIC = b"GGUF"
+
+
+def bundled_check() -> tuple[bool, str | None, str]:
+    """(usable, reason code or None, technical detail), without loading the model."""
     p = bundled_path()
-    if p is None or not p.exists():
-        return False, "modèle intégré absent"
+    if p is None or not p.is_file():
+        return False, BUNDLED_MISSING, str(p)
+    try:
+        with p.open("rb") as f:
+            if f.read(4) != GGUF_MAGIC:
+                return False, BUNDLED_MISSING, f"{p.name}: fichier endommagé"
+    except OSError as e:
+        return False, BUNDLED_MISSING, str(e)
     try:
         import llama_cpp  # noqa: F401
     except Exception as e:  # noqa: BLE001
-        return False, f"moteur llama.cpp indisponible ({e})"
-    return True, ""
+        return False, BUNDLED_RUNTIME, str(e)
+    return True, None, ""
+
+
+def bundled_status() -> tuple[bool, str]:
+    ok, code, detail = bundled_check()
+    return ok, "" if ok else BUNDLED_REASONS[code]
 
 
 class LlamaEngine(Engine):
@@ -206,24 +269,11 @@ class LlamaEngine(Engine):
 def select_engine(preference: str = AUTO) -> tuple[str | None, str]:
     """Which engine to use, and a French explanation for the settings label.
 
-    Returns (engine_key or None, message)."""
-    if preference == DISABLED:
-        return None, "Correction IA désactivée"
-    apple_ok, apple_why = apple_status() if preference in (AUTO, APPLE) else (False, "")
-    if apple_ok:
-        return APPLE, "Apple Intelligence (sur l'appareil)"
-    bundled_ok, bundled_why = bundled_status()
-    if preference == APPLE:
-        if bundled_ok:
-            return BUNDLED, f"{apple_why} → modèle intégré"
-        return None, f"{apple_why} → nettoyage simple"
-    if bundled_ok:
-        info = bundled_info()
-        name = f" ({info.name})" if info else ""
-        if preference == BUNDLED:
-            return BUNDLED, f"Modèle intégré{name}"
-        return BUNDLED, f"{apple_why} → modèle intégré{name}"
-    return None, f"{bundled_why.capitalize()} → nettoyage simple"
+    Returns (engine_key or None, message). See health.diagnose for the full check."""
+    from .health import diagnose
+
+    h = diagnose(preference)
+    return h.engine, h.status
 
 
 def create_engine(key: str) -> Engine:

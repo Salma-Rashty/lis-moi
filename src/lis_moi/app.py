@@ -47,8 +47,9 @@ from PySide6.QtWidgets import (
 
 from . import __version__, paths
 from .cleaning import clean_text
-from .correction import APPLE, AUTO, BUNDLED, Corrector, create_engine, select_engine
-from .correction_ui import CorrectionPanel, DiffDialog
+from .correction import APPLE, AUTO, BUNDLED, DISABLED, Corrector, create_engine
+from .correction.health import Health, diagnose
+from .correction_ui import CorrectionPanel, DiffDialog, NoticeDialog, notices_to_show
 from .dialogue import parse_dialogue
 from .extract import SUPPORTED, ExtractError, extract
 from .pipeline import MODE_DIALOGUE, MODE_NARRATOR, Synthesizer, Utterance, build_utterances
@@ -134,7 +135,7 @@ class Bridge(QObject):
     render_progress = Signal(int, int)
     render_done = Signal(bool, str, str)  # ok, path, error
     voices_ready = Signal()
-    ai_status = Signal(object, str)  # engine key or None, explanation
+    ai_status = Signal(object, bool)  # Health, whether this is the start-up check
     correct_progress = Signal(int, int)
     correct_done = Signal(object, str, str)  # CorrectionResult or None, original text, error
 
@@ -256,6 +257,10 @@ class MainWindow(QMainWindow):
         self.progress: QProgressDialog | None = None
         self.correct_stop: threading.Event | None = None
         self.ai_engine_key: str | None = None
+        self.ai_health: Health | None = None
+        self.ai_checking = False
+        self._pending_correction: tuple[str, str] | None = None
+        self._recheck_on_activate = False
         self._engines: dict = {}
         self._engines_lock = threading.Lock()
 
@@ -276,8 +281,9 @@ class MainWindow(QMainWindow):
         self.detect_timer.setInterval(500)
         self.detect_timer.timeout.connect(self._refresh_speakers)
 
-        self.refresh_ai_status()
+        self.refresh_ai_status(startup=True)
         self.statusBar().showMessage("Préparation des voix…")
+        QApplication.instance().applicationStateChanged.connect(self._on_app_state)
         threading.Thread(target=self._preload, daemon=True).start()
 
     # ------------------------------------------------------------------ UI
@@ -450,7 +456,7 @@ class MainWindow(QMainWindow):
         b.ai_status.connect(self._on_ai_status)
         b.correct_progress.connect(self._on_correct_progress)
         b.correct_done.connect(self._on_correct_done)
-        self.ai_panel.settingsChanged.connect(self.refresh_ai_status)
+        self.ai_panel.settingsChanged.connect(lambda: self.refresh_ai_status())
         self.ai_panel.correctRequested.connect(lambda: self.start_correction(self.page.toPlainText()))
         self.drop.fileDropped.connect(self.load_file)
         self.drop.openClicked.connect(self.open_dialog)
@@ -563,9 +569,8 @@ class MainWindow(QMainWindow):
         if result.ocr_pages == 0 and result.pages == 0 and words == 0:
             self._error("Fichier vide", f"« {name} » ne contient pas de texte.")
             return
-        if self.ai_panel.auto_enabled() and self.ai_engine_key:
-            # The AI gets the text with its original line breaks, to rebuild dialogue turns.
-            self.start_correction(result.raw_text or result.text, shown=result.text)
+        # The AI gets the text with its original line breaks, to rebuild dialogue turns.
+        self._auto_correct(result.raw_text or result.text, result.text)
 
     def _on_extract_failed(self, message: str) -> None:
         self._close_progress()
@@ -578,8 +583,7 @@ class MainWindow(QMainWindow):
             return
         self.page.setPlainText(clean_text(text))
         self.current_file = None
-        if self.ai_panel.auto_enabled() and self.ai_engine_key:
-            self.start_correction(clean_text(text, join_lines=False), shown=self.page.toPlainText())
+        self._auto_correct(clean_text(text, join_lines=False), self.page.toPlainText())
 
     def clean_current(self) -> None:
         text = self.page.toPlainText()
@@ -874,22 +878,72 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ AI correction
 
-    def refresh_ai_status(self) -> None:
+    def refresh_ai_status(self, startup: bool = False) -> None:
+        """Check what AI correction needs, in the background. With the toggle on, the bundled
+        model is really loaded (and kept), so a model that can't start is caught now and the
+        first correction is quicker. At start-up, problems are explained in a notice."""
         pref = self.ai_panel.preference()
-        self.ai_panel.status.setText("Recherche du moteur…")
+        load = self.ai_panel.toggle.isChecked() and pref != DISABLED
+        self.ai_checking = True
+        self.ai_panel.status.setText("Vérification de la correction IA…")
+        self.ai_panel.button.setEnabled(False)
 
         def work() -> None:
             try:
-                key, why = select_engine(pref)
+                health = diagnose(pref, load_bundled=(lambda: self._engine(BUNDLED)) if load else None)
             except Exception as e:  # noqa: BLE001
-                key, why = None, f"Correction IA indisponible ({e})"
-            self.bridge.ai_status.emit(key, why)
+                traceback.print_exc()
+                health = Health(pref, None, f"Correction IA indisponible ({e})")
+            self.bridge.ai_status.emit(health, startup)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _on_ai_status(self, key, message: str) -> None:
-        self.ai_engine_key = key
-        self.ai_panel.set_status(key, message)
+    def _on_ai_status(self, health: Health, startup: bool) -> None:
+        if health.preference != self.ai_panel.preference():
+            return  # the setting changed meanwhile; a newer check is running
+        self.ai_health = health
+        self.ai_engine_key = health.engine
+        self.ai_checking = False
+        self.ai_panel.set_status(health.engine, health.status)
+        if self._pending_correction is not None:
+            text, shown = self._pending_correction
+            self._pending_correction = None
+            if health.engine and self.page.toPlainText() == shown:
+                self.start_correction(text, shown=shown)
+        if startup and self.ai_panel.toggle.isChecked():
+            problems = notices_to_show(health, self.ai_panel.settings)
+            if problems:
+                # Shown once the window is on screen, without blocking it.
+                QTimer.singleShot(400, lambda: self._show_notice(health, problems))
+
+    def _show_notice(self, health: Health, problems) -> None:
+        if self.progress is not None:  # a correction or export is running: wait for it
+            QTimer.singleShot(1000, lambda: self._show_notice(health, problems))
+            return
+        dlg = NoticeDialog(health, problems, self.ai_panel.settings, self)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+
+        def done(_result: int) -> None:
+            if dlg.opened_settings:
+                self._recheck_on_activate = True
+
+        dlg.finished.connect(done)
+        dlg.open()
+
+    def _on_app_state(self, state) -> None:
+        # Back from System Settings: check again, so the label shows the new engine.
+        if state == Qt.ApplicationActive and self._recheck_on_activate:
+            self._recheck_on_activate = False
+            self.refresh_ai_status()
+
+    def _auto_correct(self, text: str, shown: str) -> None:
+        if not self.ai_panel.auto_enabled():
+            return
+        if self.ai_checking:
+            self._pending_correction = (text, shown)  # starts when the check is done
+            self.statusBar().showMessage("La correction IA démarre dans un instant…", 5000)
+        elif self.ai_engine_key:
+            self.start_correction(text, shown=shown)
 
     def _engine(self, key: str):
         """Engines are created once (in a worker thread) and reused: loading takes seconds."""
@@ -919,12 +973,15 @@ class MainWindow(QMainWindow):
         self.progress.canceled.connect(self.correct_stop.set)
         self.progress.setValue(0)
         stop = self.correct_stop
-        use_backup = key == APPLE and self.ai_panel.preference() == AUTO
+        bundled_ok = self.ai_health is not None and not any(
+            p.code.startswith("bundled") for p in self.ai_health.problems
+        )
+        use_backup = key == APPLE and self.ai_panel.preference() == AUTO and bundled_ok
 
         def work() -> None:
             try:
                 engine = self._engine(key)
-                backup = (lambda: self._engine(BUNDLED)) if use_backup and select_engine(BUNDLED)[0] else None
+                backup = (lambda: self._engine(BUNDLED)) if use_backup else None
                 corrector = Corrector(engine, backup=backup)
                 result = corrector.correct(
                     text, progress=lambda d, t: self.bridge.correct_progress.emit(d, t), stop=stop

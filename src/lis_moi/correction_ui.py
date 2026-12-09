@@ -1,12 +1,15 @@
-"""Qt pieces for AI correction: the sidebar panel and the before/after review dialog."""
+"""Qt pieces for AI correction: the sidebar panel, the before/after review dialog and the
+start-up notice when something the correction needs is missing."""
 
 from __future__ import annotations
 
 import difflib
 import re
 
-from PySide6.QtCore import QSettings, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
+from html import escape as _escape
+
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -23,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from .correction import AUTO, CHOICES, DISABLED, CorrectionResult
+from .correction.health import Health, Problem
 
 ADDED = "#CDEFD6"  # green: corrected / added text
 REMOVED = "#F8D0CF"  # red: removed text (in the original)
@@ -238,3 +242,99 @@ class DiffDialog(QDialog):
 
     def corrected_text(self) -> str:
         return self.after.toPlainText()
+
+
+# ---------------------------------------------------------------- start-up notice
+
+HIDDEN_KEY = "ai/hidden_notices"
+
+
+def hidden_notices(settings: QSettings) -> set[str]:
+    raw = settings.value(HIDDEN_KEY, "")
+    if isinstance(raw, (list, tuple)):
+        raw = ",".join(raw)
+    return {c for c in str(raw or "").split(",") if c}
+
+
+def hide_notices(settings: QSettings, codes) -> None:
+    settings.setValue(HIDDEN_KEY, ",".join(sorted(hidden_notices(settings) | set(codes))))
+
+
+def notices_to_show(health: Health, settings: QSettings) -> list[Problem]:
+    """Problems the user has not chosen to hide. A new kind of problem is shown even if an
+    earlier one was hidden."""
+    hidden = hidden_notices(settings)
+    return [p for p in health.problems if p.code not in hidden]
+
+
+def escape(text: str) -> str:
+    return _escape(text, quote=False)  # Qt rich text doesn't decode &#x27;
+
+
+class NoticeDialog(QDialog):
+    """Explains what AI correction is missing, how to fix it, and what Lis-moi does meanwhile."""
+
+    def __init__(self, health: Health, problems: list[Problem], settings: QSettings, parent=None) -> None:
+        super().__init__(parent)
+        self.settings = settings
+        self.problems = problems
+        self.setWindowTitle("Correction IA")
+        self.setMinimumWidth(500)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 22, 24, 18)
+        lay.setSpacing(12)
+
+        for p in problems:
+            title = QLabel(f"<b style='font-size:15px'>{escape(p.title)}</b>")
+            title.setWordWrap(True)
+            lay.addWidget(title)
+            body = QLabel(escape(p.body))
+            body.setWordWrap(True)
+            body.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            lay.addWidget(body)
+            if p.detail:
+                detail = QLabel(f"Détail technique : {p.detail[:300]}")
+                detail.setObjectName("hint")
+                detail.setStyleSheet(f"color:{MUTED}; font-size:11px")
+                detail.setWordWrap(True)
+                detail.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                lay.addWidget(detail)
+
+        outcome = QLabel(escape(health.outcome))
+        outcome.setWordWrap(True)
+        outcome.setStyleSheet("background:#EEF4F7; border-radius:8px; padding:10px 12px")
+        lay.addWidget(outcome)
+
+        self.dont_show = QCheckBox("Ne plus afficher ce message")
+        lay.addWidget(self.dont_show)
+
+        # When there is a fix in System Settings, that is the main button (on the right, as on
+        # macOS); otherwise "Continuer" is.
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.settings_url = next((p.settings_url for p in problems if p.settings_url), None)
+        self.settings_btn = None
+        self.ok_btn = QPushButton("Continuer")
+        self.ok_btn.clicked.connect(self.accept)
+        buttons.addWidget(self.ok_btn)
+        main = self.ok_btn
+        if self.settings_url:
+            self.settings_btn = main = QPushButton("Ouvrir les Réglages")
+            self.settings_btn.clicked.connect(self.open_settings)
+            buttons.addWidget(self.settings_btn)
+        main.setObjectName("primary")
+        main.setDefault(True)
+        lay.addLayout(buttons)
+        (self.settings_btn or self.ok_btn).setFocus()
+        self.opened_settings = False
+        self.finished.connect(self._remember)
+
+    def open_settings(self) -> None:
+        if self.settings_url:
+            QDesktopServices.openUrl(QUrl(self.settings_url))
+            self.opened_settings = True
+        self.accept()
+
+    def _remember(self, _result: int) -> None:
+        if self.dont_show.isChecked():
+            hide_notices(self.settings, [p.code for p in self.problems])
