@@ -1,6 +1,6 @@
-"""Start-up check of what AI correction needs: which engine will be used, and for each problem
+"""Start-up check of what AI dialogue formatting needs: which engine will be used, and for each problem
 found a friendly French explanation with the fix (and the System Settings page, when there is
-one). Nothing here is required for reading aloud: problems only change the correction engine."""
+one). Nothing here is required for reading aloud: problems only change the formatting engine."""
 
 from __future__ import annotations
 
@@ -34,19 +34,20 @@ class Health:
     engine: str | None  # APPLE, BUNDLED or None (rule-based cleaning only)
     status: str  # short text for the settings label
     problems: list[Problem] = field(default_factory=list)
+    backup: str | None = None  # engine to try when the main one fails on a passage (Auto only)
 
     @property
     def outcome(self) -> str:
         """What Lis-moi does meanwhile, as one French sentence."""
         if self.engine == E.APPLE:
-            return "Lis-moi corrige quand même les textes avec Apple Intelligence, mais sans modèle de secours."
+            return "En attendant, Lis-moi met les dialogues en forme avec Apple Intelligence, sur ce Mac."
         if self.engine == E.BUNDLED:
             return (
-                "En attendant, Lis-moi corrige les textes avec son modèle intégré, sur ce Mac : "
+                "En attendant, Lis-moi met les dialogues en forme avec son modèle intégré, sur ce Mac : "
                 "vous n'avez rien à faire."
             )
         return (
-            "En attendant, la correction IA est en pause : Lis-moi fait seulement un nettoyage simple "
+            "En attendant, la mise en forme IA est en pause : Lis-moi fait seulement un nettoyage simple "
             "du texte. La lecture à voix haute fonctionne normalement."
         )
 
@@ -56,7 +57,7 @@ def apple_problem(code: str, detail: str = "") -> Problem:
         return Problem(
             code,
             "Apple Intelligence est désactivée",
-            "Lis-moi peut corriger les textes avec Apple Intelligence, directement sur ce Mac et sans "
+            "Lis-moi peut mettre les dialogues en forme avec Apple Intelligence, directement sur ce Mac et sans "
             "Internet. Pour l'activer, ouvrez Réglages Système → Apple Intelligence et Siri, puis "
             "activez Apple Intelligence.",
             SETTINGS_APPLE_INTELLIGENCE,
@@ -98,7 +99,7 @@ def bundled_problem(code: str, detail: str = "") -> Problem:
     if code == E.BUNDLED_LOAD:
         return Problem(
             code,
-            "Le modèle de correction intégré n'a pas pu démarrer",
+            "Le modèle IA intégré n'a pas pu démarrer",
             "Il a besoin d'environ 2 Go de mémoire libre. Fermez les applications dont vous n'avez "
             "pas besoin, puis relancez Lis-moi. Si cela ne suffit pas : " + REINSTALL[0].lower() + REINSTALL[1:],
             None,
@@ -108,7 +109,7 @@ def bundled_problem(code: str, detail: str = "") -> Problem:
         return Problem(code, "Le moteur du modèle intégré ne démarre pas", REINSTALL, None, detail)
     return Problem(
         code,
-        "Le modèle de correction intégré est introuvable",
+        "Le modèle IA intégré est introuvable",
         "Un fichier de Lis-moi manque ou est abîmé. " + REINSTALL,
         None,
         detail,
@@ -127,42 +128,61 @@ def diagnose(
 ) -> Health:
     """Check the engines the preference can use.
 
+    Auto uses the bundled model (it formats dialogue better, see docs/correction-eval.md) with
+    Apple Intelligence as backup; a problem with the backup alone is not worth a notice.
     load_bundled, when given, really loads the bundled model (and should keep it for later), so
     a model that can't start (not enough memory, Metal error) is caught at start-up too."""
     if preference == E.DISABLED:
-        return Health(preference, None, "Correction IA désactivée")
+        return Health(preference, None, "Mise en forme IA désactivée")
 
-    problems: list[Problem] = []
-    apple_ok, apple_code = False, None
-    if preference in (E.AUTO, E.APPLE):
-        apple_ok, apple_code, detail = apple()
-        if not apple_ok:
-            problems.append(apple_problem(apple_code, detail))
-
-    # The bundled model is the main engine (Bundled), the backup (Auto), or the fallback (Apple).
-    bundled_ok, bundled_code = False, None
-    if preference in (E.AUTO, E.BUNDLED) or not apple_ok:
-        bundled_ok, bundled_code, detail = bundled()
-        if bundled_ok and load_bundled is not None:
+    def check_bundled() -> tuple[bool, str | None, str]:
+        ok, code, detail = bundled()
+        if ok and load_bundled is not None:
             try:
                 load_bundled()
             except Exception as e:  # noqa: BLE001
-                bundled_ok, bundled_code, detail = False, E.BUNDLED_LOAD, str(e)
-        if not bundled_ok:
-            problems.append(bundled_problem(bundled_code, detail))
+                return False, E.BUNDLED_LOAD, str(e)
+        return ok, code, detail
 
     info = E.bundled_info()
     name = f" ({info.name})" if info else ""
+    problems: list[Problem] = []
+    bundled_ok = apple_ok = False
+    bundled_code = apple_code = None
+
+    if preference == E.APPLE:
+        apple_ok, apple_code, detail = apple()
+        if not apple_ok:
+            problems.append(apple_problem(apple_code, detail))
+            bundled_ok, bundled_code, detail = check_bundled()  # fallback
+            if not bundled_ok:
+                problems.append(bundled_problem(bundled_code, detail))
+    else:
+        bundled_ok, bundled_code, detail = check_bundled()
+        if not bundled_ok:
+            problems.append(bundled_problem(bundled_code, detail))
+        if preference == E.AUTO:
+            apple_ok, apple_code, a_detail = apple()
+            if not apple_ok and not bundled_ok:
+                problems.append(apple_problem(apple_code, a_detail))
+
     apple_why = E.APPLE_REASONS.get(apple_code, "")
-    if apple_ok:
+    bundled_why = E.BUNDLED_REASONS.get(bundled_code, "")
+    if preference == E.APPLE and apple_ok:
         engine, status = E.APPLE, "Apple Intelligence (sur l'appareil)"
-        if bundled_code:
-            status += ", sans modèle de secours"
     elif bundled_ok:
         engine = E.BUNDLED
-        status = f"Modèle intégré{name}" if preference == E.BUNDLED else f"{apple_why} → modèle intégré{name}"
+        status = f"Modèle intégré{name}"
+        if preference == E.AUTO and apple_ok:
+            status += ", Apple Intelligence en secours"
+        elif preference == E.APPLE:
+            status = f"{apple_why} → modèle intégré{name}"
+    elif apple_ok:
+        engine, status = E.APPLE, f"{_cap(bundled_why)} → Apple Intelligence"
     else:
         engine = None
-        why = E.BUNDLED_REASONS.get(bundled_code) or apple_why
-        status = f"{_cap(why)} → nettoyage simple"
-    return Health(preference, engine, status, problems)
+        status = f"{_cap(bundled_why or apple_why)} → nettoyage simple"
+    backup = None
+    if preference == E.AUTO and bundled_ok and apple_ok:
+        backup = E.APPLE if engine == E.BUNDLED else E.BUNDLED
+    return Health(preference, engine, status, problems, backup)

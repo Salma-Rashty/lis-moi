@@ -1,248 +1,347 @@
-"""AI correction: chunking, stitching, guard, rendering -> parser, orchestration with a fake engine."""
+"""AI dialogue formatting: cutting into pieces, cleanup, labels, rendering -> parser,
+and the corrector with fake engines (the engine only labels pieces, it never writes text)."""
+
+import re
+import threading
 
 import pytest
 
 from lis_moi.correction import Corrector
-from lis_moi.correction.chunking import cut_overlap, make_chunks, map_offset, stitch
+from lis_moi.correction.corrector import make_chunks
 from lis_moi.correction.engines import DISABLED, Engine, EngineError, select_engine
-from lis_moi.correction.guard import check, novel_words, similarity
-from lis_moi.correction.render import Segment, french_typography, render, repair, source_labels
-from lis_moi.dialogue import ANON_SPEAKERS, parse_dialogue
-
-P1, P2 = ANON_SPEAKERS
-
-STORY = "\n\n".join(
-    f"Paragraphe {i}. Il était une fois un village au bord de la mer, où les pêcheurs partaient "
-    f"chaque matin avant l'aube. Le numéro {i} racontait des histoires aux enfants du port."
-    for i in range(1, 15)
+from lis_moi.correction.guard import check, novel_words
+from lis_moi.correction.prompt import NARRATOR, parse_json, user_message
+from lis_moi.correction.render import Segment, SpeakerNames, french_typography, render, script_speakers, strip_labels
+from lis_moi.correction.units import (
+    addresses_someone,
+    fix_ocr_chars,
+    is_answer,
+    is_narrative,
+    name_candidates,
+    numbered,
+    remove_junk,
+    split_units,
 )
-
-# ---------------------------------------------------------------- chunking / stitching
-
-
-def test_chunks_cover_text_in_order_and_respect_size():
-    chunks = make_chunks(STORY, max_chars=400, overlap=120)
-    assert len(chunks) > 3
-    assert chunks[0].start == 0 and chunks[-1].end == len(STORY.rstrip())
-    for a, b in zip(chunks, chunks[1:]):
-        assert a.end <= b.start  # no gap in responsibility, no double responsibility
-        assert STORY[a.end : b.start].strip() == ""
-        assert b.ov_start < b.start  # overlap from the previous chunk
-        assert b.start - b.ov_start <= 120
-    for c in chunks:
-        assert c.end - c.start <= 400
+from lis_moi.dialogue import parse_dialogue
 
 
-def test_chunks_align_on_paragraphs():
-    for c in make_chunks(STORY, max_chars=400):
-        assert STORY[c.start : c.start + 10].startswith("Paragraphe")
-        assert c.para_break_before == (c.index > 0)
+def pieces(message: str) -> list[str]:
+    """The numbered pieces of a user message, as the engine sees them."""
+    body = message.split("<<<", 1)[1].split(">>>", 1)[0]
+    return re.findall(r"\[(\d+)\]\s*(.*?)\s*(?=\[\d+\]|$)", body, re.S)
 
 
-def test_long_paragraph_is_split_on_sentences():
-    para = " ".join(f"Phrase numéro {i} du long paragraphe." for i in range(60))
-    chunks = make_chunks(para, max_chars=300, overlap=0)
-    assert len(chunks) > 1
-    for c in chunks:
-        assert para[c.end - 1] == "."
+class ScriptedEngine(Engine):
+    """Labels each piece with the first matching rule: {substring: speaker}; default Narrateur."""
+
+    key, label = "fake", "Faux"
+
+    def __init__(self, rules: dict[str, str] | None = None, fail: int = 0, skip_every: int = 0):
+        self.rules = rules or {}
+        self.fail = fail  # number of calls that raise first
+        self.skip_every = skip_every  # leave out every n-th piece
+        self.calls = 0
+        self.messages: list[str] = []
+
+    def assign(self, message: str, count: int) -> list[dict]:
+        self.calls += 1
+        self.messages.append(message)
+        if self.calls <= self.fail:
+            raise EngineError("panne simulée")
+        out = []
+        for n, text in pieces(message):
+            if self.skip_every and int(n) % self.skip_every == 0:
+                continue
+            spk = next((s for k, s in self.rules.items() if k in text), NARRATOR)
+            out.append({"n": int(n), "speaker": spk})
+        return out
 
 
-def test_identity_correction_round_trips():
-    """If the engine changes nothing, chunking + overlap cutting + stitching gives back the text."""
-    chunks = make_chunks(STORY, max_chars=400, overlap=120)
-    pieces = [cut_overlap(c.model_input(STORY), c.model_input(STORY), c.overlap_len) for c in chunks]
-    assert stitch(pieces, chunks) == STORY
+ONE_PARAGRAPH = (
+    "Léa poussa la porte du café. Bonjour Marc, tu es en avance ! Oui, je suis arrivé il y a dix minutes. "
+    "Tu as commandé ? Pas encore, je t'attendais. Elle s'assit en face de lui."
+)
+NAMED = "— Tu viens, Thomas ? demanda la vieille dame.\n— Oui, j'arrive, répondit Thomas, une seconde."
+
+# ---------------------------------------------------------------- units: cutting
 
 
-def test_overlap_cut_after_corrections():
-    src = "Il dit bonjour. Elle repondit a voix basse. Puis ils partirent."
-    dst = "Il dit bonjour. Elle répondit à voix basse. Puis ils partirent."
-    overlap = len("Il dit bonjour. ")
-    assert cut_overlap(src, dst, overlap) == "Elle répondit à voix basse. Puis ils partirent."
+def test_dash_lines_are_cut_into_replies_and_tags():
+    units = split_units("— Tu viens ? demanda-t-il.\n— Non, répondit Marie, je reste ici.")
+    assert [u.text for u in units] == ["Tu viens ?", "demanda-t-il.", "Non,", "répondit Marie,", "je reste ici."]
+    assert [u.tag for u in units] == [False, True, False, True, False]
+    assert units[0].dash and units[2].dash and not units[4].dash
+    assert units[4].cont  # the reply goes on after the tag: same speaker, not a new turn
 
 
-def test_map_offset_follows_insertions():
-    assert map_offset("abc def", "abc  def", 4) in (4, 5)
-    assert map_offset("abcdef", "abcdef", 3) == 3
+def test_source_labels_are_read():
+    units = split_units("MARIE. — Bonjour.\nPAUL. — Salut.\nMARIE. — Ça va ?")
+    assert [(u.label, u.text) for u in units] == [("Marie", "Bonjour."), ("Paul", "Salut."), ("Marie", "Ça va ?")]
 
 
-# ---------------------------------------------------------------- guard
-
-ORIGINAL = "Le train quitta la gare a vingt-deux heures. Une vieiIle dame tricotait une echarpe rouge."
-
-
-def test_guard_accepts_ocr_and_typography_fixes():
-    good = "Le train quitta la gare à vingt-deux heures. Une vieille dame tricotait une écharpe rouge."
-    assert check(ORIGINAL, good).ok
+def test_a_single_capitalized_start_is_not_a_label():
+    units = split_units("Paris : la ville était calme ce jour-là.")
+    assert not any(u.label for u in units)
 
 
-def test_guard_accepts_dialogue_reformatting():
-    src = "MARIE. - Tu es deja la?\nPAUL. - Depuis une heure."
-    out = "Marie : Tu es déjà là ?\nPaul : Depuis une heure."
-    assert check(src, out).ok
-    src = "Allô? C'est toi?\nOui, c'est moi."
-    assert check(src, "— Allô ? C'est toi ?\n— Oui, c'est moi.").ok
+def test_one_paragraph_is_cut_into_sentences():
+    units = split_units(ONE_PARAGRAPH)
+    assert len(units) == 6
+    assert units[0].narrative and units[-1].narrative
+    assert not units[1].narrative
+
+
+def test_cutting_keeps_every_word():
+    for text in (ONE_PARAGRAPH, NAMED, "LE ROMAN\n\nElle entra.\n\n— Bonjour !"):
+        joined = " ".join(u.text for u in split_units(text))
+        assert check(text, joined, drop_junk=True).ok
+
+
+def test_paragraph_flags():
+    units = split_units("LE ROMAN\n\nElle entra dans la pièce.\n\n— Bonjour !")
+    assert [u.new_paragraph for u in units] == [False, True, True]
+
+
+# ---------------------------------------------------------------- units: cleanup
+
+
+def test_ocr_letters_inside_words():
+    assert fix_ocr_chars("La viIle et le vi1lage") == "La ville et le village"
+    assert fix_ocr_chars("En 2024, Louis XIV") == "En 2024, Louis XIV"  # numbers and capitals stay
+
+
+def test_page_numbers_and_stray_symbols_go():
+    assert remove_junk("Il part. 12 Elle reste. | Fin. 34") == "Il part. Elle reste. Fin."
+    assert remove_junk("Il avait 12 ans.") == "Il avait 12 ans."
+
+
+def test_broken_lines_are_joined():
+    units = split_units("Elle regarda par la fenê-\ntre longtemps, puis elle\nsortit.")
+    assert [u.text for u in units] == ["Elle regarda par la fenêtre longtemps, puis elle sortit."]
+
+
+def test_junk_lines_are_dropped():
+    units = split_units("Elle entra.\n— 14 —\n■ ■\nIl sortit.")
+    assert "14" not in " ".join(u.text for u in units)
+
+
+# ---------------------------------------------------------------- units: clues
 
 
 @pytest.mark.parametrize(
-    "bad",
+    "text, expected",
     [
-        # paraphrase
-        "Le train partit de la gare à vingt-deux heures. Une dame âgée tricotait un foulard rouge.",
-        # summary
-        "Le train part à 22 h ; une dame tricote.",
-        # translation
-        "The train left the station at ten p.m. An old lady was knitting a red scarf.",
-        # dropped sentence
-        "Le train quitta la gare à vingt-deux heures.",
-        # added sentence
-        ORIGINAL + " Il faisait très froid ce soir-là.",
-        # one word replaced by another
-        "Le train quitta la gare à vingt-deux heures. Une vieille femme tricotait une écharpe rouge.",
+        ("Il ferma la fenêtre.", True),
+        ("Marc entra.", True),
+        ("Le lendemain, elle partit tôt.", True),
+        ("La porte s'ouvrit.", True),
+        ("Tu fermes la fenêtre ?", False),
+        ("Je partirai demain.", False),
+        ("Il ferma la fenêtre ?", False),
     ],
 )
-def test_guard_rejects_rewrites(bad):
-    assert not check(ORIGINAL, bad).ok
+def test_is_narrative(text, expected):
+    assert is_narrative(text) is expected
 
 
-def test_guard_rejects_name_replaced_by_pronoun():
-    assert not check("Vous allez loin? demanda Thomas.", "Vous allez loin ? demanda-t-il.").ok
+def test_name_candidates_skip_places():
+    assert name_candidates(split_units("— Bonjour Paul, dit Léa. Ils habitaient à Lyon.")) == ["Paul", "Léa"]
 
 
-def test_guard_rejects_dropped_title():
-    src = "Au téléphone\n\nLe téléphone sonna. Tu viens ?"
-    assert not check(src, "Le téléphone sonna. Tu viens ?").ok
+def test_second_person_and_answers():
+    assert addresses_someone("Tu viens ?") and addresses_someone("Je t'attendais.")
+    assert not addresses_someone("Il viendra demain.")
+    assert is_answer("Non, merci.") and not is_answer("Nonobstant tout cela.")
 
 
-def test_novel_words_tolerates_split_and_joined_words():
-    assert novel_words("Il etait une fo is un village", "Il était une fois un village") == []
-    assert novel_words("Ia maison", "la maison") == []
+def test_numbered_pieces_for_the_prompt():
+    text = numbered(split_units("Il entra. Bonjour !"))
+    assert text == "[1] Il entra. [2] Bonjour !"
+    msg = user_message(text, 2, names=["Paul"])
+    assert "Paul" in msg and "1 à 2" in msg
 
 
-def test_similarity_ignores_formatting():
-    assert similarity("— « Bonjour ! »", "Bonjour!") == 1.0
+def test_parse_json_accepts_fenced_answers():
+    assert parse_json('```json\n{"labels":[{"n":1,"speaker":"Léa"}]}\n```') == [{"n": 1, "speaker": "Léa"}]
 
 
-# ---------------------------------------------------------------- rendering -> parser
+def test_chunks_cover_every_piece_once():
+    units = split_units(" ".join([ONE_PARAGRAPH] * 12))
+    chunks = make_chunks(units, max_chars=400)
+    assert len(chunks) > 3
+    assert [i for c in chunks for i in c] == list(range(len(units)))
 
 
-def test_render_dash_dialogue_is_parsed_with_alternating_speakers():
-    segs = [
-        Segment("narration", "", "Ils entrèrent."),
-        Segment("dialogue", "", "Tu viens ? demanda-t-il."),
-        Segment("dialogue", "", "Oui, j'arrive !"),
-        Segment("narration", "", "Ils partirent."),
-    ]
-    text = render(segs)
-    assert text == "Ils entrèrent.\n\n— Tu viens ? demanda-t-il.\n— Oui, j'arrive !\n\nIls partirent."
-    r = parse_dialogue(text)
-    assert r.speakers == [P1, P2]
+# ---------------------------------------------------------------- render
 
 
-def test_render_named_dialogue_when_labels_exist_in_source():
-    source = "MARIE. - Bonjour.\nPAUL. - Salut."
-    segs = [Segment("dialogue", "MARIE", "Bonjour."), Segment("dialogue", "Paul", "Salut.")]
-    text = render(segs, source=source)
-    assert text == "Marie : Bonjour.\nPaul : Salut."
-    assert parse_dialogue(text).speakers == ["Marie", "Paul"]
+def test_speaker_names_accept_only_names_from_the_text():
+    names = SpeakerNames("Bonjour Paul, dit Léa.")
+    assert names.label("Léa") == "Léa"
+    assert names.label("léa") == "Léa"
+    assert names.label("narration") == NARRATOR and names.label("") == NARRATOR
+    assert names.label("Inventé") == "Personne 1"
+    assert names.label("Inventé") == "Personne 1"  # the same replacement every time
+    assert names.label("Madame Léa") == "Madame Léa"  # titles are allowed around a real name
 
 
-def test_render_drops_invented_speakers():
-    source = "- Vous allez loin? demanda Thomas.\n- Jusqu'a Nice."
-    segs = [Segment("dialogue", "Thomas", "Vous allez loin ? demanda Thomas."), Segment("dialogue", "Marie", "Jusqu'à Nice.")]
-    assert render(segs, source=source) == "— Vous allez loin ? demanda Thomas.\n— Jusqu'à Nice."
+def test_invented_name_and_model_numbers_dont_merge():
+    names = SpeakerNames("rien")
+    got = [names.label(x) for x in ["Bob", "Personne 1", "Bob", "Personne 1"]]
+    assert got == ["Personne 1", "Personne 2", "Personne 1", "Personne 2"]
 
 
-def test_render_extracts_label_left_in_text():
-    source = "MARIE. - Tu es la?\nPAUL. - Oui."
-    segs = [Segment("dialogue", "", "MARIE. - Tu es là ?"), Segment("dialogue", "Paul", "Oui.")]
-    assert render(segs, source=source) == "Marie : Tu es là ?\nPaul : Oui."
+def test_render_layout_and_parser():
+    script = render([
+        Segment(NARRATOR, "Il entra.", False),
+        Segment("Léa", "Bonjour Paul !", True),
+        Segment("Paul", "Salut.", False),
+        Segment(NARRATOR, "dit-il.", False),
+    ])
+    assert script == "Narrateur : Il entra.\n\nLéa : Bonjour Paul !\nPaul : Salut.\nNarrateur : dit-il."
+    assert script_speakers(script) == ["Léa", "Paul"]
+    assert strip_labels(script).split("\n")[0] == "Il entra."
 
 
-def test_repair_splits_inline_turns_and_merges_speech_tags():
-    segs = [
-        Segment("narration", "", "Il attendait. - Vous allez loin ? demanda Thomas. - Jusqu'à Nice."),
-        Segment("dialogue", "", "J'en ai gardé deux pour toi,"),
-        Segment("dialogue", "la boulangère", "répondit la boulangère en souriant."),
-    ]
-    fixed = repair(segs)
-    assert [(s.type, s.text) for s in fixed] == [
-        ("narration", "Il attendait."),
-        ("dialogue", "Vous allez loin ? demanda Thomas."),
-        ("dialogue", "Jusqu'à Nice."),
-        ("dialogue", "J'en ai gardé deux pour toi, répondit la boulangère en souriant."),
-    ]
-
-
-def test_source_labels():
-    assert source_labels("MARIE : Salut\nPAUL. — Oui\nRemarque, ceci") == {"marie", "paul"}
+def test_parser_reads_narrator_and_anonymous_labels():
+    script = "Narrateur : Il entra.\nPersonne 1 : Bonjour.\nPersonne 2 : Salut.\nNarrateur : dit-il."
+    d = parse_dialogue(script)
+    assert d.speakers == ["Personne 1", "Personne 2"]
+    kinds = [(s.speaker, script[s.start : s.end].strip()) for s in d.segments]
+    assert kinds[0] == (None, "Il entra.")
+    assert ("Personne 2", "Salut.") in kinds
 
 
 def test_french_typography():
-    assert french_typography("Allô? Oui! Il dit: «Bonjour».") == "Allô ? Oui ! Il dit : « Bonjour ».".replace("».", "» .").replace("» .", "».")
-    assert french_typography("À 10:30, voir http://x.fr") == "À 10:30, voir http://x.fr"
+    assert french_typography("Tu viens? Oui!") == "Tu viens ? Oui !"
 
 
-# ---------------------------------------------------------------- orchestration
+# ---------------------------------------------------------------- corrector
 
 
-class FakeEngine(Engine):
-    """Fixes accents by a lookup table; can be told to misbehave on some input."""
-
-    label = "fake"
-
-    def __init__(self, sabotage: str | None = None, fail: bool = False):
-        self.sabotage = sabotage
-        self.fail = fail
-        self.calls = 0
-
-    def correct(self, text, retry=False):
-        self.calls += 1
-        if self.fail:
-            raise EngineError("boom")
-        if self.sabotage and self.sabotage in text:
-            return [Segment("narration", "", "Résumé : il se passe des choses.")]
-        fixed = text.replace(" a ", " à ").replace("etait", "était")
-        return [Segment("narration", "", p) for p in fixed.split("\n\n")]
+def _lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.strip()]
 
 
-def test_corrector_applies_accepted_chunks():
-    text = "Il etait a la gare.\n\nElle etait a la plage."
-    r = Corrector(FakeEngine()).correct(text)
-    assert r.text == "Il était à la gare.\n\nElle était à la plage."
-    assert r.rejected == []
+CAFE = {"Bonjour": "Léa", "Oui": "Marc", "Tu as": "Léa", "Pas encore": "Marc"}
 
 
-def test_corrector_keeps_original_when_guard_rejects():
-    text = STORY.replace("Paragraphe 7.", "Paragraphe 7. SABOTAGE")
-    r = Corrector(FakeEngine(sabotage="SABOTAGE"), max_chars=400).correct(text)
-    assert r.rejected, "the sabotaged chunk must be rejected"
-    assert "SABOTAGE" in r.text  # original kept
-    assert "Résumé" not in r.text
-    assert len(r.text.split()) == len(text.split())
+def test_words_never_change():
+    r = Corrector(ScriptedEngine(CAFE)).correct(ONE_PARAGRAPH)
+    assert not novel_words(ONE_PARAGRAPH, strip_labels(r.text))
+    assert check(ONE_PARAGRAPH, strip_labels(r.text)).ok
 
 
-def test_corrector_survives_engine_errors_and_never_drops_text():
-    r = Corrector(FakeEngine(fail=True), max_chars=400).correct(STORY)
-    assert len(r.rejected) == len(r.chunks)
-    assert r.text == STORY
+def test_one_paragraph_becomes_turns():
+    r = Corrector(ScriptedEngine(CAFE)).correct(ONE_PARAGRAPH)
+    assert _lines(r.text) == [
+        "Narrateur : Léa poussa la porte du café.",
+        "Léa : Bonjour Marc, tu es en avance !",
+        "Marc : Oui, je suis arrivé il y a dix minutes.",
+        "Léa : Tu as commandé ?",
+        "Marc : Pas encore, je t'attendais.",
+        "Narrateur : Elle s'assit en face de lui.",
+    ]
+    assert r.speakers == ["Léa", "Marc"] and not r.rejected
 
 
-def test_corrector_progress_and_cancel():
-    import threading
+def test_tags_are_narration_and_replies_continue_after_them():
+    # the engine wrongly gives the tags to the speakers: the rules fix that
+    engine = ScriptedEngine({"Tu viens": "Thomas", "demanda": "Thomas", "Oui": "Thomas", "répondit": "Thomas",
+                             "une seconde": "Personne 1"})
+    r = Corrector(engine).correct(NAMED)
+    lines = _lines(r.text)
+    assert "Narrateur : demanda la vieille dame." in lines
+    assert "Narrateur : répondit Thomas," in lines
+    # "Tu viens, Thomas ?" is said TO Thomas, and the reply after the tag stays with Thomas
+    assert lines[0].startswith("Personne 1 : Tu viens, Thomas ?")
+    assert lines[-1] == "Thomas : une seconde."
+    assert len(parse_dialogue(r.text).speakers) == 2
 
+
+def test_a_tag_with_a_name_settles_the_speaker():
+    text = "— Je pars demain, dit Madame Girard.\n— Déjà ?\n— Oui, répondit-elle."
+    r = Corrector(ScriptedEngine({"Je pars": "Personne 1", "Déjà": "Personne 2", "Oui": "Personne 1"})).correct(text)
+    assert _lines(r.text)[0] == "Madame Girard : Je pars demain,"
+
+
+def test_source_labels_win_over_the_engine():
+    text = "MARIE. — Bonjour.\nPAUL. — Salut.\nMARIE. — Ça va ?"
+    r = Corrector(ScriptedEngine({"": "Paul"})).correct(text)
+    assert _lines(r.text) == ["Marie : Bonjour.", "Paul : Salut.", "Marie : Ça va ?"]
+
+
+def test_new_dash_with_same_speaker_switches_person():
+    r = Corrector(ScriptedEngine({"": "Personne 1"})).correct("— Tu viens ?\n— Non.")
+    assert _lines(r.text) == ["Personne 1 : Tu viens ?", "Personne 2 : Non."]
+
+
+def test_header_can_be_ignored_but_not_speech():
+    text = "CHAPITRE 3\n\nElle entra.\n\n— Bonjour !"
+    r = Corrector(ScriptedEngine({"CHAPITRE": "Ignorer", "Bonjour": "Ignorer"})).correct(text)
+    assert "CHAPITRE" not in r.text and r.removed == ["CHAPITRE 3"]
+    assert "Bonjour !" in r.text  # speech is never dropped
+
+
+def test_engine_failure_retries_then_rules():
+    once = ScriptedEngine({"Tu viens": "Personne 1", "Non": "Personne 2"}, fail=1)
+    r = Corrector(once).correct("— Tu viens ?\n— Non.")
+    assert once.calls == 2 and not r.rejected
+
+    broken = ScriptedEngine(fail=99)
+    r = Corrector(broken).correct("Il entra.\n— Tu viens ?\n— Non.")
+    assert len(r.rejected) == 1 and "panne" in r.rejected[0].reason
+    assert _lines(r.text) == ["Narrateur : Il entra.", "Personne 1 : Tu viens ?", "Personne 2 : Non."]
+
+
+def test_incomplete_answer_is_refused_and_backup_used():
+    lazy = ScriptedEngine(skip_every=2)
+    good = ScriptedEngine(CAFE)
+    c = Corrector(lazy, backup=lambda: good)
+    r = c.correct(ONE_PARAGRAPH)
+    assert lazy.calls == 2 and good.calls == 1 and c.backup_used == 1
+    assert not r.rejected and r.speakers == ["Léa", "Marc"]
+
+
+def test_skipped_piece_inherits_previous_label():
+    engine = ScriptedEngine({"Bonjour": "Léa"}, skip_every=2)
+    r = Corrector(engine, min_similarity=0.5).correct("Bonjour Marc ! Comment vas-tu ? Il fait beau.")
+    # "Léa" isn't in this text, so it becomes Personne 1; the skipped piece follows it
+    assert _lines(r.text)[0] == "Personne 1 : Bonjour Marc ! Comment vas-tu ?"
+
+
+def test_cancel_and_progress():
     stop = threading.Event()
     seen = []
 
     def progress(done, total):
-        seen.append(done)
-        if done == 2:
-            stop.set()
+        seen.append((done, total))
+        stop.set()
 
-    r = Corrector(FakeEngine(), max_chars=400).correct(STORY, progress=progress, stop=stop)
-    assert r.cancelled and seen[:2] == [1, 2]
-    assert len(r.text.split()) == len(STORY.split())
+    text = " ".join([ONE_PARAGRAPH] * 10)
+    r = Corrector(ScriptedEngine(), max_chars=300).correct(text, progress=progress, stop=stop)
+    assert r.cancelled and seen[0][0] == 1 and seen[-1][0] == seen[-1][1]
+    assert not novel_words(text, strip_labels(r.text))  # the rest is formatted by the rules
 
 
-def test_select_engine_disabled():
-    assert select_engine(DISABLED) == (None, "Correction IA désactivée")
+def test_previous_speakers_are_sent_as_context():
+    engine = ScriptedEngine(CAFE)
+    Corrector(engine, max_chars=200).correct(" ".join([ONE_PARAGRAPH] * 3))
+    assert len(engine.messages) > 1
+    assert re.search(r"^(Léa|Marc|Narrateur) : ", engine.messages[1].split(">>>")[1], re.M)
+
+
+def test_disabled_and_empty():
+    assert select_engine(DISABLED)[0] is None
+    assert Corrector(ScriptedEngine()).correct("").text == ""
+
+
+def test_label_slipped_onto_narration_moves_to_the_next_reply():
+    text = "Ce matin-là, Léa entra dans la boutique.\nBonjour, madame Girard ! Il vous reste du pain ?\n— Oui, ma petite."
+    engine = ScriptedEngine({"Ce matin": "Léa", "Bonjour": NARRATOR, "Oui": "Madame Girard"})
+    lines = _lines(Corrector(engine).correct(text).text)
+    assert lines[0].startswith("Narrateur : Ce matin-là")
+    assert lines[1] == "Léa : Bonjour, madame Girard ! Il vous reste du pain ?"
+    # but never to a reply that calls that person by name
+    engine = ScriptedEngine({"Ce matin": "Madame Girard", "Bonjour": NARRATOR})
+    assert not _lines(Corrector(engine).correct(text).text)[1].startswith("Madame Girard")

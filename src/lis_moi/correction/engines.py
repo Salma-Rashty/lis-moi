@@ -1,5 +1,6 @@
-"""Correction engines: Apple's on-device model (apple-fm-sdk) and a bundled GGUF model
-(llama-cpp-python, Metal). Both return a list of segments for one chunk of text."""
+"""Formatting engines: Apple's on-device model (apple-fm-sdk) and a bundled GGUF model
+(llama-cpp-python, Metal). Both answer one message with the JSON of prompt.SCHEMA: who says
+each numbered piece of text."""
 
 from __future__ import annotations
 
@@ -11,8 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import paths
-from .prompt import SCHEMA, SYSTEM_PROMPT, parse_json, user_message
-from .render import Segment, segments_from_dicts
+from .prompt import SCHEMA, SYSTEM_PROMPT, parse_json
 
 AUTO, APPLE, BUNDLED, DISABLED = "auto", "apple", "bundled", "disabled"
 CHOICES = [
@@ -31,7 +31,9 @@ class Engine:
     key = ""
     label = ""
 
-    def correct(self, text: str, retry: bool = False) -> list[Segment]:
+    def assign(self, message: str, count: int) -> list[dict]:
+        """Answer `message` (prompt.user_message for `count` pieces) with a list of
+        {"n": …, "speaker": …}."""
         raise NotImplementedError
 
     def close(self) -> None:
@@ -118,13 +120,13 @@ class AppleEngine(Engine):
         self.options = fm.GenerationOptions(sampling=fm.SamplingMode.greedy(), temperature=0.0)
         self.schema = SCHEMA
 
-    def correct(self, text: str, retry: bool = False) -> list[Segment]:
+    def assign(self, message: str, count: int) -> list[dict]:
         fm = self.fm
 
         async def run():
             # A fresh session per chunk keeps the small context window free.
             session = fm.LanguageModelSession(instructions=SYSTEM_PROMPT, model=self.model)
-            return await session.respond(user_message(text, retry), json_schema=self.schema, options=self.options)
+            return await session.respond(message, json_schema=self.schema, options=self.options)
 
         try:
             result = asyncio.run(run())
@@ -134,7 +136,7 @@ class AppleEngine(Engine):
             raise EngineError("refusé par les garde-fous d'Apple") from e
         except fm.FoundationModelsError as e:
             raise EngineError(f"erreur du modèle Apple : {e}") from e
-        return segments_from_dicts(_content_to_items(result))
+        return _content_to_items(result)
 
 
 def _content_to_items(result) -> list[dict]:
@@ -149,9 +151,9 @@ def _content_to_items(result) -> list[dict]:
         if isinstance(v, str):
             return parse_json(v)
         if isinstance(v, dict):
-            return v.get("segments") or []
+            return v.get("labels") or []
     if isinstance(result, dict):
-        return result.get("segments") or []
+        return result.get("labels") or []
     return parse_json(json.dumps(result, default=lambda o: getattr(o, "__dict__", str(o))))
 
 
@@ -236,23 +238,22 @@ class LlamaEngine(Engine):
         )
         self.grammar = LlamaGrammar.from_json_schema(json.dumps(SCHEMA), verbose=False)
 
-    def correct(self, text: str, retry: bool = False) -> list[Segment]:
-        n_in = len(self.llm.tokenize(text.encode("utf-8"), add_bos=False))
+    def assign(self, message: str, count: int) -> list[dict]:
         with self._lock:
             out = self.llm.create_chat_completion(
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": user_message(text, retry)},
+                    {"role": "user", "content": message},
                 ],
                 temperature=0.0,
                 top_k=1,
                 repeat_penalty=1.0,
-                max_tokens=int(n_in * 2.2) + 200,
+                max_tokens=count * 18 + 64,  # about 12 tokens per {"n": …, "speaker": …}
                 grammar=self.grammar,
             )
         raw = out["choices"][0]["message"]["content"] or ""
         try:
-            return segments_from_dicts(parse_json(raw))
+            return parse_json(raw)
         except json.JSONDecodeError as e:
             raise EngineError("réponse du modèle incomplète") from e
 

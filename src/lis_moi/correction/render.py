@@ -1,30 +1,53 @@
-"""Turn the model's structured output into normalized text the dialogue parser understands."""
+"""Turn the model's segments into a script the dialogue parser reads directly:
+
+    Narrateur : Le téléphone sonna trois fois avant que Claire ne décroche.
+
+    Claire : Allô ? C'est toi, Julien ?
+    Julien : Oui, c'est moi.
+    Narrateur : répondit-il.
+
+One line per turn. SpeakerNames checks the names the model gives against the source text:
+a name it made up becomes "Personne N"."""
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
-NARRATION = "narration"
-DIALOGUE = "dialogue"
+from .prompt import ANONYMOUS, NARRATOR
 
 
 @dataclass
 class Segment:
-    type: str  # "narration" | "dialogue"
-    speaker: str  # "" when unknown
+    speaker: str  # NARRATOR, a name, or "Personne N"
     text: str
+    new_paragraph: bool = False  # a blank line before it in the source
+
+    @property
+    def narration(self) -> bool:
+        return self.speaker == NARRATOR
 
 
-_LEADING_MARKS = re.compile(r"^\s*(?:[—–\-]+\s*)+")
-_LABEL = re.compile(r"^\s*([A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’\-]*(?:\s[A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’\-]*){0,2})\s*[.:]\s*[—–\-]?\s+")
+_NAME_WORD = r"[A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’\-]*"
+# A label at the start of a script line (what render produces)
+SCRIPT_LABEL = re.compile(
+    rf"^[ \t]*({_NAME_WORD}(?:[ \t]{_NAME_WORD}){{0,2}}(?:[ \t]\d{{1,2}})?)[ \t]?:[ \t]+", re.M
+)
+_ANON = re.compile(r"^\s*(?:personne|personnage|inconnu|interlocuteur|locuteur|speaker)\s*(\d{1,2})?\s*$", re.I)
+_NARRATOR_NAMES = {"", "narrateur", "narratrice", "narration", "récit", "recit", "narrator", "voix off"}
+# Words that are not names by themselves ("Madame Girard" is checked on "Girard").
+_TITLES = {
+    "madame", "monsieur", "mademoiselle", "mme", "mlle", "m", "mr", "docteur", "dr", "maître",
+    "maitre", "professeur", "le", "la", "les", "de", "du", "des", "l", "d",
+}
 
 
 def normalize_name(name: str) -> str:
     name = re.sub(r"[\s.:—–\-]+$", "", name.strip())
     if name.isupper():
         name = "-".join(p.capitalize() for p in name.title().split("-"))
-    return name
+    return name[:1].upper() + name[1:]
 
 
 def french_typography(text: str) -> str:
@@ -40,134 +63,98 @@ def french_typography(text: str) -> str:
     return t.strip()
 
 
-_SOURCE_LABEL = re.compile(
-    r"(?:^|(?<=[.!?…»]\s))\s*([A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’\-]*(?:\s[A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’\-]*){0,2})"
-    r"\s*(?:\.\s*[—–\-]|:|[—–])\s",
-    re.M,
-)
+def _fold(word: str) -> str:
+    w = unicodedata.normalize("NFD", word.lower())
+    return "".join(c for c in w if not unicodedata.combining(c))
 
 
-def source_labels(source: str) -> set[str]:
-    """Speaker names written as labels in the source ("MARIE :", "PAUL. —"), lowercased."""
-    return {normalize_name(m.group(1)).lower() for m in _SOURCE_LABEL.finditer(source)}
+class SpeakerNames:
+    """Decides the label of each turn, consistently over the whole text.
+
+    Accepted: "Narrateur", "Personne N", and names whose words appear in the source text
+    (or were accepted in an earlier chunk). Anything else is an invented name: it gets the
+    next free "Personne N", the same one every time it comes back."""
+
+    TITLES = _TITLES
+
+    def __init__(self, source: str, known: list[str] | tuple[str, ...] = ()) -> None:
+        self.words = {_fold(w) for w in re.findall(r"[^\W\d_]+", source)}
+        self.known = {k for k in known if k != NARRATOR}
+        self.replaced: dict[str, str] = {}
+
+    def _next_anonymous(self) -> str:
+        used = set()
+        for k in self.known:
+            m = re.fullmatch(rf"{ANONYMOUS} (\d+)", k)
+            if m:
+                used.add(int(m.group(1)))
+        n = 1
+        while n in used:
+            n += 1
+        return f"{ANONYMOUS} {n}"
+
+    def label(self, raw: str) -> str:
+        raw = re.sub(r"\s+", " ", raw).strip()
+        if raw.lower() in _NARRATOR_NAMES:
+            return NARRATOR
+        m = _ANON.match(raw)
+        if m and m.group(1):
+            # The model's own number, kept unless an invented name already took it.
+            key = f"#{int(m.group(1))}"
+            if key not in self.replaced:
+                name = f"{ANONYMOUS} {int(m.group(1))}"
+                taken = name in self.replaced.values()
+                self.replaced[key] = self._next_anonymous() if taken else name
+                self.known.add(self.replaced[key])
+            return self.replaced[key]
+        name = normalize_name(raw) if not m else "?"
+        if name in self.known:
+            return name
+        if self._is_real_name(name):
+            self.known.add(name)
+            return name
+        if name not in self.replaced:
+            self.replaced[name] = self._next_anonymous()
+            self.known.add(self.replaced[name])
+        return self.replaced[name]
+
+    def _is_real_name(self, name: str) -> bool:
+        if not re.fullmatch(rf"{_NAME_WORD}(?: {_NAME_WORD}){{0,2}}", name):
+            return False  # the parser reads capitalized labels of 1 to 3 words
+        significant = [p for p in re.findall(r"[^\W\d_]+", name) if _fold(p) not in _TITLES]
+        return bool(significant) and all(_fold(p) in self.words for p in significant)
 
 
-def segments_from_dicts(items: list[dict]) -> list[Segment]:
-    out = []
-    for it in items or []:
-        typ = str(it.get("type") or it.get("kind") or NARRATION).strip().lower()
-        out.append(
-            Segment(
-                DIALOGUE if typ.startswith("dial") else NARRATION,
-                str(it.get("speaker") or "").strip(),
-                str(it.get("text") or ""),
-            )
-        )
-    return out
+def _is_tag(seg: Segment, prev: Segment | None) -> bool:
+    """A speech tag ("répondit-il.") right after a reply: it belongs with the dialogue."""
+    return seg.narration and prev is not None and not prev.narration and seg.text[:1].islower()
 
 
-# "… demanda Thomas. – Jusqu'à Nice." : a dash after the end of a sentence starts a new turn.
-_INLINE_TURN = re.compile(r"(?<=[.!?…»])\s+[—–\-]\s+(?=[A-ZÀ-ÖØ-Þ«\d])")
-
-
-_BARE_LABEL = re.compile(r"^\s*(?:.*[.!?…]\s+)?[A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’\-]*(?:\s[A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’\-]*){0,2}\.$")
-
-
-def repair(segments: list[Segment]) -> list[Segment]:
-    """Deterministic fixes for frequent small-model mistakes:
-    * turns run together with inline dashes are split;
-    * a segment starting in lowercase right after a reply is a speech tag
-      ("répondit-elle…") that belongs to that reply."""
-    out: list[Segment] = []
+def render(segments: list[Segment]) -> str:
+    """One line per turn, "Label : texte". Narration paragraphs are separated from each
+    other and from dialogue by a blank line; speech tags stay with the dialogue."""
+    lines: list[str] = []
+    prev_block = None
+    prev: Segment | None = None
     for seg in segments:
-        text = re.sub(r"\s+", " ", seg.text).strip()
-        if not text:
-            continue
-        parts = _INLINE_TURN.split(text)
-        # "MARIE. - Tu es là ?" : the period ends a name label, not a sentence.
-        merged: list[str] = []
-        for part in parts:
-            if merged and _BARE_LABEL.match(merged[-1]):
-                merged[-1] = merged[-1] + " - " + part
-            else:
-                merged.append(part)
-        parts = merged
-        for i, part in enumerate(parts):
-            typ = seg.type if i == 0 else DIALOGUE
-            spk = seg.speaker if i == 0 else ""
-            body = _LEADING_MARKS.sub("", part)
-            # (whatever type/speaker the model gave it: a lowercase start right after a
-            # reply is the speech tag of that reply)
-            if out and out[-1].type == DIALOGUE and body[:1].islower():
-                out[-1] = Segment(DIALOGUE, out[-1].speaker, out[-1].text.rstrip() + " " + body)
-                continue
-            out.append(Segment(typ, spk, part))
-    return out
+        block = "dialogue" if (not seg.narration or _is_tag(seg, prev)) else "narration"
+        if lines and (block == "narration" or prev_block == "narration" or seg.new_paragraph):
+            lines.append("")
+        lines.append(f"{seg.speaker} : {french_typography(seg.text)}")
+        prev_block, prev = block, seg
+    return "\n".join(lines)
 
 
-_TITLE_LINE = re.compile(r"(?:^|\n)([^\n]{1,70})\n[ \t]*\n")
+def script_speakers(script: str) -> list[str]:
+    """Speakers (not the narrator) in order of first appearance."""
+    seen: list[str] = []
+    for m in SCRIPT_LABEL.finditer(script):
+        name = m.group(1)
+        if name != NARRATOR and name not in seen:
+            seen.append(name)
+    return seen
 
 
-def split_titles(segments: list[Segment], source: str) -> list[Segment]:
-    """If the source has a title line (a short line followed by a blank line, without final
-    punctuation) and the model glued it to the following paragraph, split it out again."""
-    titles = [m.group(1).strip() for m in _TITLE_LINE.finditer(source)]
-    titles = [t for t in titles if t and t[-1] not in ".!?…:;," and not t.startswith(("—", "–", "-", "«"))]
-    if not titles:
-        return segments
-    from .guard import content_key  # local import: guard imports nothing from here
-
-    out: list[Segment] = []
-    for seg in segments:
-        text = seg.text.strip()
-        for t in titles:
-            n = len(t)
-            head, rest = text[:n], text[n:]
-            if rest.startswith((" ", "\n")) and rest.strip() and content_key(head) == content_key(t):
-                out.append(Segment(NARRATION, "", head))
-                text = rest.strip()
-                break
-        out.append(Segment(seg.type, seg.speaker, text))
-    return out
-
-
-def render(segments: list[Segment], source: str | None = None) -> str:
-    """Narration paragraphs separated by blank lines; one line per dialogue turn:
-    "Nom : texte" when the speaker is known, otherwise "— texte".
-
-    With `source`, a speaker name is kept only if it is written as a label in the source
-    text: the model may not guess speakers from speech tags or context."""
-    labels = source_labels(source) if source is not None else None
-    if source is not None:
-        segments = split_titles(segments, source)
-    blocks: list[list[str]] = []
-    prev_dialogue = False
-    for seg in repair(segments):
-        text = re.sub(r"\s+", " ", seg.text).strip()
-        if not text:
-            continue
-        if seg.type == DIALOGUE:
-            speaker = normalize_name(seg.speaker)
-            text = _LEADING_MARKS.sub("", text)
-            m = _LABEL.match(text)
-            if not speaker and m and labels and normalize_name(m.group(1)).lower() in labels:
-                speaker = normalize_name(m.group(1))  # label left inside the text
-            if speaker and labels is not None and speaker.lower() not in labels:
-                speaker = ""  # invented by the model
-            if speaker:
-                # The model sometimes leaves the label in the text as well.
-                m = _LABEL.match(text)
-                if m and normalize_name(m.group(1)).lower() == speaker.lower():
-                    text = text[m.end() :]
-                line = f"{speaker} : {text}"
-            else:
-                line = f"— {text}"
-            if prev_dialogue:
-                blocks[-1].append(line)
-            else:
-                blocks.append([line])
-            prev_dialogue = True
-        else:
-            blocks.append([text])
-            prev_dialogue = False
-    return french_typography("\n\n".join("\n".join(b) for b in blocks))
+def strip_labels(script: str) -> str:
+    """The script's text without its "Label : " prefixes (for comparing words)."""
+    return SCRIPT_LABEL.sub("", script)

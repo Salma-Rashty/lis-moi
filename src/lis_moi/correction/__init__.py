@@ -1,8 +1,8 @@
-"""Optional AI correction of extracted text (fully on-device).
+"""Optional AI dialogue formatting of extracted text (fully on-device).
 
-Engines: Apple's on-device model (Apple Intelligence) or a bundled GGUF model run by
-llama.cpp. Every corrected chunk is checked by a similarity/word-count guard; chunks that
-changed too much are replaced by the rule-based cleaning of the original.
+The text is cut into pieces; an engine (Apple's on-device model, or a bundled GGUF model
+run by llama.cpp) says who says each piece; the result is a "Nom : texte" script that the
+dialogue parser reads directly. The engine never writes text, so words can't change.
 """
 
 from .corrector import ChunkReport, CorrectionResult, Corrector

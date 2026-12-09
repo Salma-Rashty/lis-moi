@@ -1,4 +1,7 @@
-"""Safety checks: reject a corrected chunk that changed too much or lost words."""
+"""Safety checks on words: nothing added, nothing lost, only OCR-scale edits.
+
+Used by the formatter to check that cutting a text into pieces kept every word (page
+numbers and stray symbols may go: drop_junk=True)."""
 
 from __future__ import annotations
 
@@ -77,9 +80,24 @@ class GuardResult:
     reason: str = ""
 
 
-def check(original: str, corrected: str, min_similarity: float = MIN_SIMILARITY) -> GuardResult:
+# Short words that are real French words: dropping one of these is a lost word, not junk.
+_SHORT_WORDS = {
+    "a", "à", "y", "l", "d", "j", "m", "n", "s", "t", "c", "qu", "le", "la", "de", "du", "un",
+    "il", "on", "en", "et", "ou", "où", "je", "tu", "ne", "se", "ce", "sa", "ta", "ma", "me",
+    "te", "ni", "au", "va", "as", "es", "eh", "ah", "oh", "ça", "si", "là", "nu", "lu", "vu",
+    "dû", "eu", "pu", "su", "bu", "mi", "ô", "hé", "ha", "ho", "us", "os", "or", "an", "un",
+}
+
+
+def is_junk(word: str) -> bool:
+    """Page numbers, stray letters and symbols: may be dropped by the formatter."""
+    return word.isdigit() or (len(word) <= 2 and word.lower() not in _SHORT_WORDS)
+
+
+def check(original: str, corrected: str, min_similarity: float = MIN_SIMILARITY, drop_junk: bool = False) -> GuardResult:
     sim = similarity(original, corrected)
-    wi, wo = len(words(original)), len(words(corrected))
+    count = (lambda t: sum(1 for w in words(t) if not is_junk(w))) if drop_junk else (lambda t: len(words(t)))
+    wi, wo = count(original), count(corrected)
     if not corrected.strip() and original.strip():
         return GuardResult(False, sim, wi, wo, "texte vide")
     if abs(wi - wo) > max(MIN_WORD_SLACK, MAX_WORD_DRIFT * wi):
@@ -90,6 +108,8 @@ def check(original: str, corrected: str, min_similarity: float = MIN_SIMILARITY)
     if new:
         return GuardResult(False, sim, wi, wo, "mots ajoutés ou remplacés : " + ", ".join(new[:5]))
     lost = novel_words(corrected, original)
+    if drop_junk:
+        lost = [w for w in lost if not is_junk(w)]
     if lost:
         return GuardResult(False, sim, wi, wo, "mots supprimés : " + ", ".join(lost[:5]))
     return GuardResult(True, sim, wi, wo)
