@@ -16,6 +16,18 @@ The AGPL-3.0 Tom voice can be distributed together with this GPL-3.0 program (GP
 Recordings made with the Pierre/Jessica voices may be subject to the CC BY-SA 4.0 attribution
 and share-alike terms of the upmc datasets.
 
+## Text-correction model (bundled in the app, not stored in this repository)
+
+| Model | File | Licence | Source |
+|---|---|---|---|
+| Ministral 3 3B Instruct 2512, by Mistral AI | `mistralai_Ministral-3-3B-Instruct-2512-Q3_K_S.gguf` (Q3_K_S quantization, 1.6 GB) | Apache-2.0 | [mistralai/Ministral-3-3B-Instruct-2512](https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512), GGUF quantization by [bartowski](https://huggingface.co/bartowski/mistralai_Ministral-3-3B-Instruct-2512-GGUF) |
+
+Apache-2.0 allows redistribution, including in a GPL-3.0 program, provided this notice and the
+licence text are kept. The model file is unmodified apart from the quantization.
+
+Apple Intelligence correction uses Apple's Foundation Models framework, which is part of macOS
+26 and later. It is not redistributed: Lis-moi only calls it when it is present on the Mac.
+
 ## Software bundled in the app
 
 | Component | Licence |
@@ -38,6 +50,12 @@ and share-alike terms of the upmc datasets.
 | [lxml](https://lxml.de/) | BSD-3-Clause |
 | [protobuf](https://github.com/protocolbuffers/protobuf), [flatbuffers](https://github.com/google/flatbuffers) | BSD-3-Clause, Apache-2.0 |
 | CPython 3.12 | PSF-2.0 |
+| [llama.cpp / ggml](https://github.com/ggml-org/llama.cpp) (Metal build) | MIT |
+| [llama-cpp-python](https://github.com/abetlen/llama-cpp-python) | MIT |
+| [apple-fm-sdk](https://github.com/apple/python-apple-fm-sdk) (Python bindings for Foundation Models) | Apache-2.0 |
+| [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz) | MIT |
+| [Jinja2](https://github.com/pallets/jinja), [MarkupSafe](https://github.com/pallets/markupsafe) | BSD-3-Clause |
+| [diskcache](https://github.com/grantjenks/python-diskcache) | Apache-2.0 |
 
 Text recognition uses Apple's Vision framework, and M4A export uses `afconvert`. Both are part
 of macOS and are not redistributed.

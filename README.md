@@ -48,6 +48,39 @@ Vous n'aurez à le faire qu'une seule fois.
 
 Le bouton **Écouter** à côté de chaque voix fait entendre un court extrait.
 
+### Correction IA du texte
+
+Les textes issus d'une photo ou d'un PDF contiennent souvent des fautes de reconnaissance, des
+lignes coupées ou des dialogues mal présentés. Quand **✨ Correction IA** est cochée (c'est le
+réglage par défaut), Lis-moi corrige le texte juste après l'avoir ouvert, **sur votre Mac, sans
+Internet** :
+
+- fautes de reconnaissance, accents et ponctuation française (espaces avant « : ; ! ? », guillemets) ;
+- lignes et paragraphes reconstitués ;
+- répliques présentées en `Nom : texte` quand le nom est écrit, sinon en `— texte` ;
+- le récit reste du récit.
+
+La correction ne réécrit pas, ne résume pas et ne change pas le style. Si un passage corrigé
+s'éloigne trop de l'original (mots ajoutés, supprimés ou remplacés), Lis-moi garde l'original pour
+ce passage et le signale.
+
+Une fois la correction terminée, la fenêtre **Vérifier la correction** montre l'avant et l'après
+(vert : ajouté, rouge : supprimé, orange : passage gardé tel quel). Vous pouvez retoucher le texte
+corrigé, puis cliquer sur **Accepter** ou **Garder l'original**. Le bouton **Corriger le texte**
+relance la correction sur le texte affiché.
+
+Le moteur se choisit dans la liste sous la case à cocher :
+
+| Choix | Ce qu'il fait |
+|---|---|
+| **Auto** | Apple Intelligence si elle est disponible, avec le modèle intégré en secours ; sinon le modèle intégré |
+| **Apple** | Apple Intelligence (macOS 26 ou plus récent, Apple Intelligence activée dans les Réglages) |
+| **Modèle intégré** | Ministral 3 3B, inclus dans l'application (fonctionne sur tout Mac Apple Silicon) |
+| **Désactivé** | Seulement le nettoyage simple |
+
+La ligne « Actif : … » indique le moteur utilisé et, le cas échéant, pourquoi un autre n'est pas
+disponible. La première correction prend quelques secondes de plus, le temps de charger le modèle.
+
 ### Dialogues reconnus
 
 | Écriture | Exemple |
@@ -87,6 +120,49 @@ voice of its own.
   The sentence being read is highlighted.
 - Play, pause/resume and stop controls, a 0.7×–1.5× speed slider, and a preview for each voice.
 - Exports the whole text to WAV or M4A.
+- Optional on-device AI correction (see below).
+
+### AI text correction
+
+After a file is opened or text is pasted, Lis-moi can fix OCR errors, French typography, broken
+lines and paragraphs, and lay out dialogue as `Nom : texte` (when the name is written as a
+label) or `— texte`. Everything runs locally. It must not rewrite, summarize, translate, add or
+remove content.
+
+- **Engines.** *Auto* (default) uses Apple Intelligence through
+  [apple-fm-sdk](https://pypi.org/project/apple-fm-sdk/) when it is available (macOS 26+,
+  Apple Intelligence on), with the bundled model as a per-chunk backup. Otherwise it uses the
+  bundled **Ministral 3 3B Instruct 2512** (Q3_K_S GGUF, 1.6 GB, Apache-2.0) through
+  llama-cpp-python with Metal. If neither works, only the rule-based cleaning runs. The user can
+  force *Apple*, *Modèle intégré* or *Désactivé*.
+- **How it stays faithful.** Text is split into paragraph-aligned chunks of about 1,100 characters
+  with 220 characters of overlap. The model returns structured segments
+  (`narration`/`dialogue`, speaker, text) under a JSON schema at temperature 0. Lis-moi
+  formats them itself, keeps a speaker name only if that label appears in the source, and
+  stitches the chunks by aligning the overlaps. A guard compares each chunk with the original
+  (similarity ≥ 0.85, word count within 8 %, no new or dropped words beyond OCR-style edits). A
+  failing chunk is retried once, then given to the backup engine, then kept as the rule-cleaned
+  original and flagged in the review dialog.
+- **Review.** A diff dialog shows before and after, with the corrected side editable, and
+  *Accepter* / *Garder l'original* buttons.
+
+Evaluation on the noisy samples in `samples/noisy/` (full results in
+[docs/correction-eval.md](docs/correction-eval.md)):
+
+| Engine | Mean CER | Turns detected | Lines correct | Time (5 samples) | Rejected chunks |
+|---|---|---|---|---|---|
+| Rules only | 0.059 | 5/20 | 12/33 | 0 s | — |
+| Apple Intelligence | 0.009 | 17/20 | 25/33 | 25 s | 1 |
+| Auto (Apple + bundled backup) | 0.001 | 20/20 | 30/33 | 31 s | 0 |
+| Ministral 3 3B Q3_K_S (bundled) | 0.001 | 20/20 | 31/33 | 21 s | 0 |
+| Qwen3.5 2B Q4_K_M | 0.012 | 18/20 | 27/33 | 31 s | 0 |
+| Luth 2 2B Q4_K_M | 0.011 | 16/20 | 27/33 | 32 s | 0 |
+
+Re-run it with:
+
+```sh
+uv run python scripts/eval_correction.py --engines rules apple auto bundled path/to/other.gguf
+```
 
 ### Installing (for the person you send it to)
 
@@ -97,16 +173,28 @@ blocked…", and confirm. This is only needed once.
 
 ### Building
 
-Requirements: a Mac with Apple Silicon (arm64), macOS 13 or later, Xcode Command Line Tools, and
-[uv](https://docs.astral.sh/uv/). Homebrew is not needed, and the system Python is never used.
+Requirements: a Mac with Apple Silicon (arm64), macOS 13 or later, Xcode (or the Command Line
+Tools, with Swift and CMake-capable compilers), and [uv](https://docs.astral.sh/uv/). Homebrew is not needed, and the system Python is never used.
 
 ```sh
 ./scripts/build.sh            # uv sync → download models → tests → PyInstaller → codesign → dmg
 SKIP_TESTS=1 ./scripts/build.sh
 ```
 
-This produces `dist/Lis-moi.app` (about 480 MB) and `dist/Lis-moi.dmg` (about 305 MB). The app
-contains Python, Qt, ONNX Runtime, espeak-ng and the voice models. It does not need anything
+This produces `dist/Lis-moi.app` (about 2.0 GB) and `dist/Lis-moi.dmg` (about 1.92 GB, LZMA
+compressed, under GitHub's 2 GB release limit). The app contains Python, Qt, ONNX Runtime,
+espeak-ng, llama.cpp, the voice models and the 1.6 GB correction model.
+
+`llama-cpp-python` is compiled from source with Metal. `build.sh` sets the flags for you; to sync
+by hand, export the same variables first:
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=13.0
+export CMAKE_ARGS="-DGGML_METAL=on -DGGML_METAL_EMBED_LIBRARY=on -DGGML_NATIVE=off \
+  -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16 -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DLLAMA_BUILD_TESTS=off -DLLAMA_BUILD_EXAMPLES=off"
+uv sync
+``` It does not need anything
 installed on the target Mac, and it never connects to the internet.
 
 Development:
@@ -115,11 +203,12 @@ Development:
 uv python install 3.12
 uv sync
 uv run python scripts/download_models.py   # into models/ (gitignored)
-uv run pytest                              # 49 tests
+uv run pytest                              # 79 tests
 uv run python -m lis_moi                   # run the app
 ```
 
-To check a built app end to end without the GUI (all samples, every voice, WAV and M4A export):
+To check a built app end to end without the GUI (all samples, every voice, WAV and M4A export,
+and each correction engine):
 
 ```sh
 dist/Lis-moi.app/Contents/MacOS/Lis-moi --selftest samples /tmp/lismoi-out
@@ -134,9 +223,10 @@ dist/Lis-moi.app/Contents/MacOS/Lis-moi --selftest samples /tmp/lismoi-out
 | `src/lis_moi/dialogue.py` | Sentence splitting and dialogue/speaker detection, with character offsets for highlighting |
 | `src/lis_moi/tts.py`, `voices.json` | Voice registry: Kokoro (`ff_siwis`) and Piper voices, all resampled to 24 kHz |
 | `src/lis_moi/pipeline.py`, `audio.py`, `player.py` | Utterances and pauses, WAV/M4A rendering (`afconvert`), streaming playback |
-| `src/lis_moi/app.py` | PySide6 user interface |
-| `scripts/` | `build.sh`, `download_models.py`, `make_icon.py`, `make_samples.py` |
-| `samples/` | Sample French dialogue, a PDF with one scanned page, an image |
+| `src/lis_moi/correction/` | AI correction: engines (Apple, llama.cpp), prompt and schema, chunking and stitching, guard, rendering |
+| `src/lis_moi/app.py`, `correction_ui.py` | PySide6 user interface, correction settings and review dialog |
+| `scripts/` | `build.sh`, `download_models.py`, `eval_correction.py`, `make_icon.py`, `make_samples.py`, `make_noisy_samples.py` |
+| `samples/` | Sample French dialogue, a PDF with one scanned page, an image; `noisy/` holds messy inputs with expected corrections |
 
 ### Adding a voice
 
@@ -144,6 +234,13 @@ Add an entry to `src/lis_moi/voices.json` with `"engine": "piper"` and a model n
 [rhasspy/piper-voices → fr/fr_FR](https://huggingface.co/rhasspy/piper-voices/tree/main/fr/fr_FR)
 (e.g. `fr_FR-gilles-low`, or `fr_FR-mls-medium` with a `"speaker"`). Then run
 `scripts/download_models.py` and rebuild.
+
+### Changing the correction model
+
+The bundled model is the `"corrector"` entry in `voices.json` (file name, pinned download URL,
+licence). Any instruct GGUF that llama.cpp supports can go there; compare it first with
+`scripts/eval_correction.py --engines rules bundled path/to/new.gguf`. Keep the dmg under 2 GB:
+the rest of the app takes about 300 MB.
 
 ### Licence
 
