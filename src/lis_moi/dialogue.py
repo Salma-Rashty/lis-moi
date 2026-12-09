@@ -4,7 +4,8 @@ Offsets always refer to the text shown in the editor, so the sentence being spok
 can be highlighted.
 
 Supported dialogue conventions:
-  * "Marie : Bonjour" / "Marie: Bonjour" (name followed by a colon)
+  * "Marie : Bonjour" / "Marie: Bonjour" / "Personne 2 : Bonjour" (name followed by a colon);
+    "Narrateur : …" lines are narration (the AI formatter writes scripts this way)
   * lines starting with —, – or - (speakers alternate on each new dash)
   * « guillemets » quotes (each new quoted paragraph is a new turn)
 Speech tags inside dialogue ("…, dit-elle.") go to the narrator.
@@ -19,7 +20,8 @@ from dataclasses import dataclass, field
 from .cleaning import DIALOGUE_LINE_RE, SPEAKER_LINE_RE
 
 NARRATOR = None  # speaker value for narration
-ANON_SPEAKERS = ("Personnage 1", "Personnage 2")
+ANON_SPEAKERS = ("Personne 1", "Personne 2")
+NARRATOR_LABELS = {"Narrateur", "Narratrice", "Narration"}
 
 # Past-tense speech verbs: unambiguous, may be followed by any subject ("répondit le vieil homme").
 _STRONG_VERBS = (
@@ -152,7 +154,7 @@ def _named_speakers(text: str) -> set[str]:
     counts: Counter[str] = Counter()
     for line in text.split("\n"):
         m = SPEAKER_LINE_RE.match(line)
-        if m:
+        if m and _norm_name(m.group("name")) not in NARRATOR_LABELS:
             counts[_norm_name(m.group("name"))] += 1
     # A single "Remarque : …" is not a script; require a repeated name or two names.
     valid = {n for n, c in counts.items() if c >= 2}
@@ -202,6 +204,10 @@ def parse_dialogue(text: str) -> ParseResult:
             continue
 
         sm = SPEAKER_LINE_RE.match(line)
+        if sm and _norm_name(sm.group("name")) in NARRATOR_LABELS:
+            add(ls + sm.start("text"), le, NARRATOR)
+            prev_was_dialogue = False
+            continue
         if sm and _norm_name(sm.group("name")) in named:
             spk = _norm_name(sm.group("name"))
             add_with_incises(ls + sm.start("text"), le, spk)

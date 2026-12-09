@@ -15,7 +15,7 @@ def test_narrator_mode_uses_one_voice():
 
 
 def test_dialogue_mode_assigns_voices():
-    us = build_utterances(TEXT, MODE_DIALOGUE, "siwis", {"Personnage 1": "tom", "Personnage 2": "pierre"})
+    us = build_utterances(TEXT, MODE_DIALOGUE, "siwis", {"Personne 1": "tom", "Personne 2": "pierre"})
     assert [(u.text, u.voice_id) for u in us] == [
         ("Il entra dans la pièce.", "siwis"),
         ("Bonjour,", "tom"),
@@ -27,7 +27,7 @@ def test_dialogue_mode_assigns_voices():
 
 
 def test_pauses_are_longer_between_speakers():
-    us = build_utterances(TEXT, MODE_DIALOGUE, "siwis", {"Personnage 1": "tom", "Personnage 2": "pierre"})
+    us = build_utterances(TEXT, MODE_DIALOGUE, "siwis", {"Personne 1": "tom", "Personne 2": "pierre"})
     salut, cava = us[3], us[2]
     assert us[3].pause_after < us[4].pause_after  # "Salut !" -> "Ça va ?" same speaker
 
@@ -58,7 +58,7 @@ def test_render_dialogue_sample_to_wav_and_m4a(tmp_path, samples):
     from lis_moi.cleaning import clean_text
 
     text = clean_text((samples / "dialogue.txt").read_text(encoding="utf-8"))
-    us = build_utterances(text, MODE_DIALOGUE, "siwis", {"Personnage 1": "tom", "Personnage 2": "jessica"})
+    us = build_utterances(text, MODE_DIALOGUE, "siwis", {"Personne 1": "tom", "Personne 2": "jessica"})
     syn = Synthesizer(VoiceRegistry())
     assert syn.render(us, 1.0, tmp_path / "out.wav")
     audio, sr = read_wav(tmp_path / "out.wav")

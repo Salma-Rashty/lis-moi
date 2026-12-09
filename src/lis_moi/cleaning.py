@@ -10,9 +10,10 @@ from collections import Counter
 # Characters that start a dialogue line in French typography.
 DASHES = "—–-"
 DIALOGUE_LINE_RE = re.compile(r"^\s*[—–]\s*|^\s*-\s+")
-# "Marie : Bonjour" / "MARIE: Bonjour" / "Jean-Pierre : …"
+# "Marie : Bonjour" / "MARIE: Bonjour" / "Jean-Pierre : …" / "Personne 2 : …"
 SPEAKER_LINE_RE = re.compile(
-    r"^\s*(?P<name>[A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’.\-]*(?:\s[A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’.\-]*){0,2})\s?:\s*(?P<text>\S.*)$"
+    r"^\s*(?P<name>[A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’.\-]*(?:\s[A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’.\-]*){0,2}(?:\s\d{1,2})?)"
+    r"\s?:\s*(?P<text>\S.*)$"
 )
 
 # Words that legitimately follow a hyphen at a line break ("peut-|être", "dit-|il").
