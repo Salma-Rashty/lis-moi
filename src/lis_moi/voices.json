@@ -1,0 +1,43 @@
+{
+  "_comment": "Voice catalog. To add a Piper French voice: add an entry with engine 'piper' and the model name from https://huggingface.co/rhasspy/piper-voices/tree/main/fr/fr_FR (e.g. 'fr_FR-gilles-low'), then run scripts/download_models.py.",
+  "sample_rate": 24000,
+  "kokoro": {
+    "model": "kokoro-v1.0.int8.onnx",
+    "voices": "voices-v1.0.bin",
+    "base_url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+  },
+  "piper_base_url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/",
+  "voices": [
+    {
+      "id": "siwis",
+      "label": "Siwis — femme (Kokoro)",
+      "engine": "kokoro",
+      "voice": "ff_siwis",
+      "lang": "fr-fr"
+    },
+    {
+      "id": "tom",
+      "label": "Tom — homme (Piper)",
+      "engine": "piper",
+      "model": "fr_FR-tom-medium"
+    },
+    {
+      "id": "pierre",
+      "label": "Pierre — homme (Piper)",
+      "engine": "piper",
+      "model": "fr_FR-upmc-medium",
+      "speaker": "pierre"
+    },
+    {
+      "id": "jessica",
+      "label": "Jessica — femme (Piper)",
+      "engine": "piper",
+      "model": "fr_FR-upmc-medium",
+      "speaker": "jessica"
+    }
+  ],
+  "defaults": {
+    "narrator": "siwis",
+    "dialogue": ["tom", "siwis", "pierre", "jessica"]
+  }
+}
