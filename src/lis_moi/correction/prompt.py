@@ -15,7 +15,7 @@ SYSTEM_PROMPT = """Tu prépares un texte français pour une lecture à voix haut
 
 Valeurs possibles pour "speaker" :
 - "Narrateur" : le récit, les descriptions, les titres, et les incises comme « dit-il » ou « répondit la boulangère en souriant ».
-- le nom d'un personnage, pour ce qu'il dit à voix haute. Utilise un nom seulement quand le texte montre clairement que c'est lui qui parle : une étiquette (« MARIE : »), une incise (« demanda Thomas »), le récit juste avant (« Claire décrocha. Allô ? »), ou l'autre personne qui l'appelle par son nom. Attention : « Bonjour Paul » est dit À Paul, donc ce n'est pas Paul qui parle.
+- le nom d'un personnage, pour ce qu'il dit à voix haute. Utilise un nom seulement quand le texte montre clairement que c'est lui qui parle : une incise (« demanda Thomas »), le récit juste avant (« Claire décrocha. Allô ? »), ou l'autre personne qui l'appelle par son nom. Attention : « Bonjour Paul » est dit À Paul, donc ce n'est pas Paul qui parle.
 - "Personne 1", "Personne 2", etc. quand on ne sait pas le nom. Garde toujours le même numéro pour la même personne.
 - "Ignorer" : seulement un numéro de page, un en-tête ou un pied de page oublié dans le texte. Jamais un titre ni une phrase.
 
@@ -97,7 +97,7 @@ def parse_json(raw: str) -> list[dict]:
             raise
         data = json.loads(raw[start : end + 1])
     if isinstance(data, dict):
-        return data.get("labels") or data.get("segments") or []
+        return data.get("labels") or []
     if isinstance(data, list):
         return data
     return []

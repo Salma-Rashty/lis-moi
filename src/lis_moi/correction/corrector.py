@@ -1,8 +1,9 @@
-"""Turn a raw text into a dialogue script: cut it into pieces (units.py), ask an engine who
-says each piece, apply fixed rules, and lay the result out as "Label : texte" lines.
+"""Turn a raw text into a dialogue script, one "Nom : texte" line per turn.
 
-The engine never writes text, so the words come from the source: only junk is removed and
-misread characters inside words are repaired."""
+A text that already names its speakers is only laid out again (script.py), without AI.
+Otherwise it is cut into pieces (units.py), an engine says who says each piece, fixed rules
+correct the labels, and the lines are written from the source's words: the engine never
+writes text, so only junk is removed and misread characters inside words are repaired."""
 
 from __future__ import annotations
 
@@ -17,20 +18,20 @@ from . import guard
 from .engines import Engine
 from .prompt import ANONYMOUS, IGNORE, NARRATOR, user_message
 from .render import _TITLES, Segment, SpeakerNames, _fold, normalize_name, render, script_speakers
+from .script import format_script
 from .units import Unit, addresses_someone, is_answer, name_candidates, numbered, split_units
 
 MAX_CHARS = 1100  # text per request (≈ 300–350 tokens of French, plus the numbers)
 CONTEXT_UNITS = 4  # pieces of the previous chunk shown, with their speakers
 MIN_COVERAGE = 0.8  # share of pieces the engine must label, or the answer is refused
+NO_AI = "aucun : les noms sont déjà dans le texte"
 
 
 @dataclass
 class ChunkReport:
     index: int
-    original: str  # the chunk's pieces, as text
-    corrected: str  # the chunk as a script
     accepted: bool  # False: the AI failed and fixed rules labelled the chunk
-    similarity: float  # share of pieces the engine labelled
+    coverage: float  # share of pieces the engine labelled
     reason: str = ""
     seconds: float = 0.0
 
@@ -51,11 +52,6 @@ class CorrectionResult:
     @property
     def speakers(self) -> list[str]:
         return script_speakers(self.text)
-
-
-def fallback(text: str) -> str:
-    """Rule-based cleaning only (used when the whole text can't be formatted)."""
-    return clean_text(text)
 
 
 def make_chunks(units: list[Unit], max_chars: int = MAX_CHARS) -> list[list[int]]:
@@ -105,12 +101,12 @@ class Corrector:
     def __init__(
         self,
         engine: Engine,
-        min_similarity: float = MIN_COVERAGE,
+        min_coverage: float = MIN_COVERAGE,
         max_chars: int | None = None,
         backup: Callable[[], Engine] | None = None,
     ):
         self.engine = engine
-        self.min_coverage = min_similarity
+        self.min_coverage = min_coverage
         self.max_chars = max_chars or MAX_CHARS
         self._backup_factory = backup
         self._backup: Engine | None = None
@@ -125,17 +121,19 @@ class Corrector:
         stop: threading.Event | None = None,
     ) -> CorrectionResult:
         t0 = time.time()
+        formatted = format_script(text)
+        if formatted is not None:  # the speakers are named in the text: no AI, no guessing
+            script, removed = formatted
+            return CorrectionResult(script, NO_AI, [], time.time() - t0, False, removed)
         units = split_units(text)
         # Safety net for the cutting itself: every word of the source must be in a piece.
-        pieces = " ".join((f"{u.label} " if u.label and u.new_line else "") + u.text for u in units)
-        check = guard.check(text, pieces, drop_junk=True)
+        check = guard.check(text, " ".join(u.text for u in units), drop_junk=True)
         if not check.ok and units:
-            return CorrectionResult(fallback(text), self.engine.label, [
-                ChunkReport(0, text, fallback(text), False, 0.0, f"découpage impossible ({check.reason})")
-            ], time.time() - t0)
+            report = ChunkReport(0, False, 0.0, f"découpage impossible ({check.reason})")
+            return CorrectionResult(clean_text(text), self.engine.label, [report], time.time() - t0)
 
-        names = SpeakerNames(text)
         self.candidates = name_candidates(units)
+        names = SpeakerNames(self.candidates)
         speakers: list[str | None] = [None] * len(units)  # None = ignored piece
         reports: list[ChunkReport] = []
         cancelled = False
@@ -157,9 +155,8 @@ class Corrector:
                 carry = person if slipped else None
             self._fix_tag_speakers(units, speakers, idx, names)
             self._fix_addressees(units, speakers, idx, names)
-            chunk_text = " ".join(units[i].text for i in idx)
-            reports.append(ChunkReport(index, chunk_text, render(self._segments(units, speakers, idx)), ok,
-                                       coverage, reason, time.time() - t))
+            self._alternate(units, speakers, idx, names)
+            reports.append(ChunkReport(index, ok, coverage, reason, time.time() - t))
             if progress:
                 progress(index + 1, len(chunks))
 
@@ -234,8 +231,6 @@ class Corrector:
             u = units[i]
             if u.tag:
                 lab = NARRATOR
-            elif u.label:
-                lab = u.label
             elif u.dash or u.quoted:
                 if not u.new_line and prev not in (None, NARRATOR):
                     lab = prev
@@ -261,8 +256,6 @@ class Corrector:
         u = units[i]
         if u.tag:
             return NARRATOR  # "demanda Thomas." is always the narrator
-        if u.label:
-            return names.label(u.label)  # written in the source: it wins
         if raw.strip().lower() == IGNORE.lower():
             return None if _may_ignore(u) else NARRATOR
         if u.cont:
@@ -360,13 +353,13 @@ class Corrector:
             names.known.add(name)
             reply = []
             k = t - 1
-            while k >= 0 and not units[k].tag and speakers[k] not in (None, NARRATOR) and not units[k].label:
+            while k >= 0 and not units[k].tag and speakers[k] not in (None, NARRATOR):
                 reply.append(k)
                 if units[k].new_line or units[k].dash:
                     break  # the start of the reply
                 k -= 1
             k = t + 1
-            while k < len(units) and units[k].cont and not units[k].label:
+            while k < len(units) and units[k].cont:
                 reply.append(k)
                 k += 1
             for k in reply:
@@ -375,8 +368,9 @@ class Corrector:
     @staticmethod
     def _fix_addressees(units: list[Unit], speakers: list, idx: list[int], names: SpeakerNames) -> None:
         """Nobody calls themselves by name: a reply that names its own speaker ("Bonjour,
-        madame Girard !" given to Girard) is said TO that person. Conversations alternate
-        A → X → A, so it goes to the speaker two turns later, else to the previous other one."""
+        madame Girard !" given to Girard) is said TO that person, so it goes to the nearest
+        other speaker of the conversation (as the engine labelled them: an engine that gives
+        each reply to the person spoken to is set right this way)."""
         turns: list[tuple[str, list[int]]] = []  # (speaker, piece indices) of each reply
         for i in idx:
             spk = speakers[i]
@@ -387,19 +381,46 @@ class Corrector:
             else:
                 turns.append((spk, [i]))
         before = [s for s in speakers[: idx[0]] if s not in (None, NARRATOR)]
+        labelled = before + [s for s, _ in turns]  # speakers as labelled, before any change
         for t, (spk, pieces) in enumerate(turns):
-            if spk.startswith(ANONYMOUS) or any(units[i].label for i in pieces):
+            if spk.startswith(ANONYMOUS):
                 continue
             words = {_fold(w) for i in pieces for w in re.findall(r"[^\W\d_]+", units[i].text)}
             own = [w for w in re.findall(r"[^\W\d_]+", spk) if _fold(w) not in names.TITLES]
             if not own or not all(_fold(w) in words for w in own):
                 continue
-            later = turns[t + 2][0] if t + 2 < len(turns) else None
-            earlier = [s for s in before + [x for x, _ in turns[:t]] if s != spk]
-            new = later if later and later != spk else earlier[-1] if earlier else names.label(ANONYMOUS)
+            here = len(before) + t
+            nearest = sorted(range(len(labelled)), key=lambda k: (abs(k - here), k > here))
+            new = next((labelled[k] for k in nearest if labelled[k] != spk), None) or names.label(ANONYMOUS)
             for i in pieces:
                 speakers[i] = new
-            turns[t] = (new, pieces)
+
+    @staticmethod
+    def _alternate(units: list[Unit], speakers: list, idx: list[int], names: SpeakerNames) -> None:
+        """Each new dash is a new speaker. Run after the other fixes, which can leave two dash
+        replies in a row to one person: the second goes to the other one, unless a tag names
+        its speaker ("répondit Thomas")."""
+        for i in idx:
+            u, spk = units[i], speakers[i]
+            if not u.dash or spk in (None, NARRATOR):
+                continue
+            k = i - 1
+            while k >= 0 and (units[k].tag or speakers[k] is None):
+                k -= 1
+            if k < 0 or speakers[k] != spk:
+                continue
+            line = [i]  # the reply: this piece and the rest of its line
+            j = i + 1
+            while j < len(units) and not units[j].new_line and not units[j].dash:
+                line.append(j)
+                j += 1
+            if any(units[j].tag and Corrector._tag_name(units[j].text, names) for j in line):
+                continue
+            talkers = [s for s in speakers[:i] if s not in (None, NARRATOR)]
+            new = Corrector._other(spk, talkers, names)
+            for j in line:
+                if speakers[j] == spk:
+                    speakers[j] = new
 
     @staticmethod
     def _segments(units: list[Unit], speakers: list, idx) -> list[Segment]:
@@ -428,4 +449,4 @@ class Corrector:
                 e.close()
 
 
-__all__ = ["ChunkReport", "CorrectionResult", "Corrector", "fallback", "make_chunks", "normalize_name"]
+__all__ = ["NO_AI", "ChunkReport", "CorrectionResult", "Corrector", "make_chunks"]

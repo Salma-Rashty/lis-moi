@@ -74,16 +74,6 @@ def test_dash_lines_are_cut_into_replies_and_tags():
     assert units[4].cont  # the reply goes on after the tag: same speaker, not a new turn
 
 
-def test_source_labels_are_read():
-    units = split_units("MARIE. — Bonjour.\nPAUL. — Salut.\nMARIE. — Ça va ?")
-    assert [(u.label, u.text) for u in units] == [("Marie", "Bonjour."), ("Paul", "Salut."), ("Marie", "Ça va ?")]
-
-
-def test_a_single_capitalized_start_is_not_a_label():
-    units = split_units("Paris : la ville était calme ce jour-là.")
-    assert not any(u.label for u in units)
-
-
 def test_one_paragraph_is_cut_into_sentences():
     units = split_units(ONE_PARAGRAPH)
     assert len(units) == 6
@@ -175,30 +165,31 @@ def test_chunks_cover_every_piece_once():
 # ---------------------------------------------------------------- render
 
 
-def test_speaker_names_accept_only_names_from_the_text():
-    names = SpeakerNames("Bonjour Paul, dit Léa.")
+def test_speaker_names_accept_only_people_named_in_the_text():
+    names = SpeakerNames(["Paul", "Léa"])
     assert names.label("Léa") == "Léa"
     assert names.label("léa") == "Léa"
     assert names.label("narration") == NARRATOR and names.label("") == NARRATOR
     assert names.label("Inventé") == "Personne 1"
     assert names.label("Inventé") == "Personne 1"  # the same replacement every time
     assert names.label("Madame Léa") == "Madame Léa"  # titles are allowed around a real name
+    assert names.label("Bonjour") == "Personne 2"  # a word of the text, but not a person
 
 
 def test_invented_name_and_model_numbers_dont_merge():
-    names = SpeakerNames("rien")
+    names = SpeakerNames([])
     got = [names.label(x) for x in ["Bob", "Personne 1", "Bob", "Personne 1"]]
     assert got == ["Personne 1", "Personne 2", "Personne 1", "Personne 2"]
 
 
-def test_render_layout_and_parser():
+def test_render_layout():
     script = render([
         Segment(NARRATOR, "Il entra.", False),
         Segment("Léa", "Bonjour Paul !", True),
         Segment("Paul", "Salut.", False),
         Segment(NARRATOR, "dit-il.", False),
     ])
-    assert script == "Narrateur : Il entra.\n\nLéa : Bonjour Paul !\nPaul : Salut.\nNarrateur : dit-il."
+    assert script == "Il entra.\n\nLéa : Bonjour Paul !\nPaul : Salut.\ndit-il."
     assert script_speakers(script) == ["Léa", "Paul"]
     assert strip_labels(script).split("\n")[0] == "Il entra."
 
@@ -235,12 +226,12 @@ def test_words_never_change():
 def test_one_paragraph_becomes_turns():
     r = Corrector(ScriptedEngine(CAFE)).correct(ONE_PARAGRAPH)
     assert _lines(r.text) == [
-        "Narrateur : Léa poussa la porte du café.",
+        "Léa poussa la porte du café.",
         "Léa : Bonjour Marc, tu es en avance !",
         "Marc : Oui, je suis arrivé il y a dix minutes.",
         "Léa : Tu as commandé ?",
         "Marc : Pas encore, je t'attendais.",
-        "Narrateur : Elle s'assit en face de lui.",
+        "Elle s'assit en face de lui.",
     ]
     assert r.speakers == ["Léa", "Marc"] and not r.rejected
 
@@ -251,8 +242,8 @@ def test_tags_are_narration_and_replies_continue_after_them():
                              "une seconde": "Personne 1"})
     r = Corrector(engine).correct(NAMED)
     lines = _lines(r.text)
-    assert "Narrateur : demanda la vieille dame." in lines
-    assert "Narrateur : répondit Thomas," in lines
+    assert "demanda la vieille dame." in lines
+    assert "répondit Thomas," in lines
     # "Tu viens, Thomas ?" is said TO Thomas, and the reply after the tag stays with Thomas
     assert lines[0].startswith("Personne 1 : Tu viens, Thomas ?")
     assert lines[-1] == "Thomas : une seconde."
@@ -263,12 +254,6 @@ def test_a_tag_with_a_name_settles_the_speaker():
     text = "— Je pars demain, dit Madame Girard.\n— Déjà ?\n— Oui, répondit-elle."
     r = Corrector(ScriptedEngine({"Je pars": "Personne 1", "Déjà": "Personne 2", "Oui": "Personne 1"})).correct(text)
     assert _lines(r.text)[0] == "Madame Girard : Je pars demain,"
-
-
-def test_source_labels_win_over_the_engine():
-    text = "MARIE. — Bonjour.\nPAUL. — Salut.\nMARIE. — Ça va ?"
-    r = Corrector(ScriptedEngine({"": "Paul"})).correct(text)
-    assert _lines(r.text) == ["Marie : Bonjour.", "Paul : Salut.", "Marie : Ça va ?"]
 
 
 def test_new_dash_with_same_speaker_switches_person():
@@ -291,7 +276,7 @@ def test_engine_failure_retries_then_rules():
     broken = ScriptedEngine(fail=99)
     r = Corrector(broken).correct("Il entra.\n— Tu viens ?\n— Non.")
     assert len(r.rejected) == 1 and "panne" in r.rejected[0].reason
-    assert _lines(r.text) == ["Narrateur : Il entra.", "Personne 1 : Tu viens ?", "Personne 2 : Non."]
+    assert _lines(r.text) == ["Il entra.", "Personne 1 : Tu viens ?", "Personne 2 : Non."]
 
 
 def test_incomplete_answer_is_refused_and_backup_used():
@@ -305,7 +290,7 @@ def test_incomplete_answer_is_refused_and_backup_used():
 
 def test_skipped_piece_inherits_previous_label():
     engine = ScriptedEngine({"Bonjour": "Léa"}, skip_every=2)
-    r = Corrector(engine, min_similarity=0.5).correct("Bonjour Marc ! Comment vas-tu ? Il fait beau.")
+    r = Corrector(engine, min_coverage=0.5).correct("Bonjour Marc ! Comment vas-tu ? Il fait beau.")
     # "Léa" isn't in this text, so it becomes Personne 1; the skipped piece follows it
     assert _lines(r.text)[0] == "Personne 1 : Bonjour Marc ! Comment vas-tu ?"
 
@@ -340,8 +325,22 @@ def test_label_slipped_onto_narration_moves_to_the_next_reply():
     text = "Ce matin-là, Léa entra dans la boutique.\nBonjour, madame Girard ! Il vous reste du pain ?\n— Oui, ma petite."
     engine = ScriptedEngine({"Ce matin": "Léa", "Bonjour": NARRATOR, "Oui": "Madame Girard"})
     lines = _lines(Corrector(engine).correct(text).text)
-    assert lines[0].startswith("Narrateur : Ce matin-là")
+    assert lines[0].startswith("Ce matin-là")
     assert lines[1] == "Léa : Bonjour, madame Girard ! Il vous reste du pain ?"
     # but never to a reply that calls that person by name
     engine = ScriptedEngine({"Ce matin": "Madame Girard", "Bonjour": NARRATOR})
     assert not _lines(Corrector(engine).correct(text).text)[1].startswith("Madame Girard")
+
+
+def test_name_candidates_ignore_sentence_starts_and_elisions():
+    units = split_units("Léa entra. L'odeur du pain flottait. Bonjour, madame Girard ! J'en veux deux.")
+    assert name_candidates(units) == ["Léa", "Girard"]
+
+
+def test_engine_that_labels_the_person_spoken_to_is_set_right():
+    text = ("Léa entra dans la boutique.\n— Bonjour, madame Girard !\n— Bonjour, ma petite Léa.\n"
+            "— Une baguette, s'il vous plaît.\n— Voilà.")
+    swapped = ScriptedEngine({"madame Girard": "Girard", "petite Léa": "Léa", "baguette": "Girard", "Voilà": "Léa"})
+    lines = _lines(Corrector(swapped).correct(text).text)
+    assert lines[1:] == ["Léa : Bonjour, madame Girard !", "Girard : Bonjour, ma petite Léa.",
+                         "Léa : Une baguette, s'il vous plaît.", "Girard : Voilà."]

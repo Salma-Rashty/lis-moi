@@ -1,6 +1,7 @@
 """Cut a text into small numbered pieces ("units") that the model only has to label.
 
-A unit is a sentence, a speech tag ("demanda Thomas."), or a title line. The model never
+A unit is a sentence, a speech tag ("demanda Thomas."), or a title line. Texts that name
+their speakers on each line don't come here: script.py lays them out without AI. The model never
 writes text: it says who says each unit, so the words cannot be changed. What is cleaned
 here, without the model:
   * broken line breaks (lines are re-joined inside a sentence);
@@ -16,9 +17,6 @@ from dataclasses import dataclass
 from ..dialogue import _INCISE_RE, split_sentences
 
 _DASH = re.compile(r"^\s*[—–\-]+\s*")
-_NAME = r"[A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’\-]*(?:\s[A-ZÀ-ÖØ-Þ][\wÀ-ÖØ-öø-ÿ'’\-]*){0,2}"
-# "MARIE. — …", "PAUL : …", "Marie – …" at the start of a line
-_LINE_LABEL = re.compile(rf"^\s*({_NAME})\s*(?:\.\s*[—–\-]|:|[—–])\s+(?=\S)")
 _TERMINAL = ".!?…»:;"
 
 
@@ -29,7 +27,6 @@ class Unit:
     reply: bool = False  # in a dash line, before any speech tag: always speech
     quoted: bool = False  # « … » around the whole unit: speech
     tag: bool = False  # a speech tag cut out of a reply ("répondit-elle."): always narration
-    label: str = ""  # speaker written as a label in the source ("MARIE. —", "Paul :")
     new_line: bool = False  # starts a line in the source
     new_paragraph: bool = False  # a blank line before it in the source
     laid_out: bool = False  # its paragraph is laid out on several lines (one per turn, often)
@@ -92,26 +89,8 @@ def _join_lines(paragraph: str) -> str:
     return out
 
 
-def _labels(text: str) -> set[str]:
-    """Line labels that look like a script: one used twice, or two different ones."""
-    from collections import Counter
-
-    from .render import normalize_name
-
-    counts = Counter(
-        normalize_name(m.group(1))
-        for line in text.split("\n")
-        if (m := _LINE_LABEL.match(line))
-        and not m.group(1).lower().startswith(("chapitre", "acte", "scène", "scene", "partie"))
-    )
-    if len(counts) >= 2:
-        return set(counts)
-    return {n for n, c in counts.items() if c >= 2}
-
-
 def split_units(text: str) -> list[Unit]:
     text = fix_ocr_chars(text.replace("\r\n", "\n"))
-    valid_labels = _labels(text)
     units: list[Unit] = []
     for p_index, para in enumerate(re.split(r"\n[ \t]*\n", text)):
         joined = remove_junk_lines(_join_lines(para))
@@ -122,18 +101,9 @@ def split_units(text: str) -> list[Unit]:
             if not line:
                 continue
             first_in_line = True
-            label = ""
-            m = _LINE_LABEL.match(line)
-            if m:
-                from .render import normalize_name
-
-                if normalize_name(m.group(1)) in valid_labels:
-                    label, line = normalize_name(m.group(1)), line[m.end() :]
             in_reply = False  # inside "— …" until the first speech tag of the line
             for piece in _pieces(line, laid_out):
                 for u in _split_tags(piece):
-                    if not u.tag:
-                        u.label = label
                     if u.dash:
                         in_reply = True  # a dash starts a reply, even in mid-line
                     if u.tag:
@@ -237,7 +207,7 @@ def numbered(units: list[Unit], offset: int = 1) -> str:
     out = ""
     for i, u in enumerate(units, offset):
         sep = "\n\n" if u.new_paragraph else "\n" if u.new_line else " "
-        mark = f"{u.label.upper()} : " if u.label and u.new_line else "— " if u.dash else ""
+        mark = "— " if u.dash else ""
         out += ("" if not out else sep) + f"[{i}] {mark}{u.text}"
     return out
 
@@ -263,14 +233,15 @@ def name_candidates(units: list[Unit]) -> list[str]:
     middle of a sentence ("Merci, Léa"), or at its start before a verb ("Marc entra").
     Words after à/de/en are places ("à Nice")."""
     found: list[str] = []
-    for u in units:
-        if u.label:
-            found.append(u.label)
-        words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ’'\-]+", u.text.replace("’", "'"))
+    sentences = [u.text[a:b] for u in units for a, b in split_sentences(u.text)]
+    for sentence in sentences:
+        words = re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ’'\-]+", sentence.replace("’", "'"))
         for k, w in enumerate(words):
             w = w.strip("'-")
             if len(w) < 2 or not w[:1].isupper() or w.lower() in _NOT_NAMES or (w.isupper() and len(w) > 1):
                 continue
+            if re.match(r"(?:[LJDNMSTC]|Qu)'[a-zà-ÿ]", w):
+                continue  # "L'odeur", "J'en": an elided word, not a name
             prev = words[k - 1].lower().strip("'") if k else ""
             if prev in _PLACE_BEFORE:
                 continue

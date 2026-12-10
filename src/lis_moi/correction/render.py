@@ -1,13 +1,13 @@
-"""Turn the model's segments into a script the dialogue parser reads directly:
+"""Turn labelled pieces into a script the dialogue parser reads directly:
 
-    Narrateur : Le téléphone sonna trois fois avant que Claire ne décroche.
+    Le téléphone sonna trois fois avant que Claire ne décroche.
 
     Claire : Allô ? C'est toi, Julien ?
     Julien : Oui, c'est moi.
-    Narrateur : répondit-il.
+    répondit-il.
 
-One line per turn. SpeakerNames checks the names the model gives against the source text:
-a name it made up becomes "Personne N"."""
+One line per turn. SpeakerNames checks the names the model gives against the people named
+in the text: a name it made up becomes "Personne N"."""
 
 from __future__ import annotations
 
@@ -71,15 +71,16 @@ def _fold(word: str) -> str:
 class SpeakerNames:
     """Decides the label of each turn, consistently over the whole text.
 
-    Accepted: "Narrateur", "Personne N", and names whose words appear in the source text
-    (or were accepted in an earlier chunk). Anything else is an invented name: it gets the
-    next free "Personne N", the same one every time it comes back."""
+    Accepted: "Narrateur", "Personne N", and names made of the `people` found in the text
+    (units.name_candidates: "Léa", "Girard" → "Madame Girard"), not any word of it ("L'odeur").
+    Anything else is an invented name: it gets the next free "Personne N", the same one every
+    time it comes back."""
 
     TITLES = _TITLES
 
-    def __init__(self, source: str, known: list[str] | tuple[str, ...] = ()) -> None:
-        self.words = {_fold(w) for w in re.findall(r"[^\W\d_]+", source)}
-        self.known = {k for k in known if k != NARRATOR}
+    def __init__(self, people: list[str] | tuple[str, ...]) -> None:
+        self.words = {_fold(w) for p in people for w in re.findall(r"[^\W\d_]+", p)}
+        self.known: set[str] = set()
         self.replaced: dict[str, str] = {}
 
     def _next_anonymous(self) -> str:
@@ -131,8 +132,9 @@ def _is_tag(seg: Segment, prev: Segment | None) -> bool:
 
 
 def render(segments: list[Segment]) -> str:
-    """One line per turn, "Label : texte". Narration paragraphs are separated from each
-    other and from dialogue by a blank line; speech tags stay with the dialogue."""
+    """One line per turn, "Label : texte"; narration as plain lines (the parser gives them to
+    the narrator voice). Narration paragraphs are separated from each other and from dialogue
+    by a blank line; speech tags stay with the dialogue."""
     lines: list[str] = []
     prev_block = None
     prev: Segment | None = None
@@ -140,7 +142,8 @@ def render(segments: list[Segment]) -> str:
         block = "dialogue" if (not seg.narration or _is_tag(seg, prev)) else "narration"
         if lines and (block == "narration" or prev_block == "narration" or seg.new_paragraph):
             lines.append("")
-        lines.append(f"{seg.speaker} : {french_typography(seg.text)}")
+        text = french_typography(seg.text)
+        lines.append(text if seg.narration else f"{seg.speaker} : {text}")
         prev_block, prev = block, seg
     return "\n".join(lines)
 
