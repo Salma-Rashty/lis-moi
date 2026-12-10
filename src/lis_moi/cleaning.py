@@ -8,7 +8,6 @@ import unicodedata
 from collections import Counter
 
 # Characters that start a dialogue line in French typography.
-DASHES = "—–-"
 DIALOGUE_LINE_RE = re.compile(r"^\s*[—–]\s*|^\s*-\s+")
 # "Marie : Bonjour" / "MARIE: Bonjour" / "Jean-Pierre : …" / "Personne 2 : …"
 SPEAKER_LINE_RE = re.compile(

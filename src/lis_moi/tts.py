@@ -76,10 +76,6 @@ class VoiceRegistry:
         d = self.defaults.get("narrator")
         return d if d in self.ids() else (self.ids()[0] if self.voices else None)
 
-    def default_for_speaker(self, index: int) -> str | None:
-        order = [v for v in self.defaults.get("dialogue", []) if v in self.ids()] or self.ids()
-        return order[index % len(order)] if order else None
-
     # ------------------------------------------------------------ engines
 
     def _get_kokoro(self):

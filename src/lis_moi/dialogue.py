@@ -5,7 +5,7 @@ can be highlighted.
 
 Supported dialogue conventions:
   * "Marie : Bonjour" / "Marie: Bonjour" / "Personne 2 : Bonjour" (name followed by a colon);
-    "Narrateur : …" lines are narration (the AI formatter writes scripts this way)
+    "Narrateur : …" lines are narration, like lines with no name
   * lines starting with —, – or - (speakers alternate on each new dash)
   * « guillemets » quotes (each new quoted paragraph is a new turn)
 Speech tags inside dialogue ("…, dit-elle.") go to the narrator.
@@ -59,10 +59,6 @@ class Segment:
 class ParseResult:
     segments: list[Segment]
     speakers: list[str] = field(default_factory=list)  # in order of first appearance
-
-    @property
-    def has_dialogue(self) -> bool:
-        return bool(self.speakers)
 
 
 @dataclass
