@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -46,9 +47,9 @@ from PySide6.QtWidgets import (
 
 from . import __version__, paths
 from .cleaning import clean_text
-from .correction import APPLE, AUTO, BUNDLED, DISABLED, Corrector, create_engine
+from .correction import AUTO, BUNDLED, DISABLED, Corrector, create_engine
 from .correction.health import Health, diagnose
-from .correction_ui import CorrectionPanel, NoticeDialog, ResultBanner, notices_to_show
+from .correction_ui import CorrectionPanel, NoticeDialog, ReviewDialog, notices_to_show
 from .dialogue import parse_dialogue
 from .extract import SUPPORTED, ExtractError, extract
 from .pipeline import MODE_DIALOGUE, MODE_NARRATOR, Synthesizer, Utterance, build_utterances
@@ -81,8 +82,6 @@ QPlainTextEdit#page {{
 QPlainTextEdit#page[readOnly="true"] {{ background: #FCFCFD; }}
 QFrame#sidebar {{ background: {PAGE}; border: 1px solid {LINE}; border-radius: 10px; }}
 QFrame#transport {{ background: {PAGE}; border-top: 1px solid {LINE}; }}
-QFrame#aiBanner {{ background: #EEF4F7; border: 1px solid #CFE0E7; border-radius: 9px; }}
-QPushButton#flat {{ border: none; background: transparent; color: {MUTED}; padding: 4px; }}
 QPushButton {{
     background: {PAGE}; border: 1px solid {LINE}; border-radius: 7px; padding: 6px 12px;
 }}
@@ -307,8 +306,6 @@ class MainWindow(QMainWindow):
         left.setSpacing(12)
         self.drop = DropZone()
         left.addWidget(self.drop)
-        self.ai_banner = ResultBanner()
-        left.addWidget(self.ai_banner)
 
         self.page = PageEdit()
         self.page.setObjectName("page")
@@ -461,14 +458,13 @@ class MainWindow(QMainWindow):
         b.correct_done.connect(self._on_correct_done)
         self.ai_panel.settingsChanged.connect(lambda: self.refresh_ai_status())
         self.ai_panel.correctRequested.connect(lambda: self.start_correction(self.page.toPlainText()))
-        self.ai_banner.restoreRequested.connect(self._restore_original)
         self.drop.fileDropped.connect(self.load_file)
         self.drop.openClicked.connect(self.open_dialog)
         self.page.fileDropped.connect(self.load_file)
         self.page.textChanged.connect(self._on_text_changed)
         self.paste_btn.clicked.connect(self.paste_text)
         self.clean_btn.clicked.connect(self.clean_current)
-        self.clear_btn.clicked.connect(lambda: (self.page.setPlainText(""), self.ai_banner.hide()))
+        self.clear_btn.clicked.connect(lambda: self.page.setPlainText(""))
         self.mode_group.buttonToggled.connect(lambda *_: self._refresh_speakers())
         self.narrator_picker.previewRequested.connect(self.preview_voice)
         self.play_btn.clicked.connect(self.toggle_play)
@@ -941,7 +937,6 @@ class MainWindow(QMainWindow):
             self.refresh_ai_status()
 
     def _auto_correct(self, text: str, shown: str) -> None:
-        self.ai_banner.hide()  # a new text: the last result's banner no longer applies
         if not self.ai_panel.auto_enabled():
             return
         if self.ai_checking:
@@ -969,7 +964,6 @@ class MainWindow(QMainWindow):
             self.stop()
         original = shown if shown is not None else text
         self.correct_stop = threading.Event()
-        self.ai_banner.hide()
         self.progress = QProgressDialog("Mise en forme du dialogue…", "Annuler", 0, 0, self)
         self.progress.setWindowTitle("Lis-moi")
         self.progress.setWindowModality(Qt.WindowModal)
@@ -1022,24 +1016,27 @@ class MainWindow(QMainWindow):
             return
         if self.page.toPlainText() != original:
             return  # the user changed the text meanwhile: keep their version
-        self._ai_original = original
-        # One edit in the page, so ⌘Z (or the banner's button) brings the original back.
+        dlg = ReviewDialog(original, result, self)
+        dlg.finished.connect(lambda code: self._review_done(dlg, code, original))
+        dlg.open()
+
+    def _review_done(self, dlg: ReviewDialog, code: int, original: str) -> None:
+        text = dlg.formatted_text()
+        dlg.deleteLater()
+        if code != QDialog.Accepted:
+            self.statusBar().showMessage("Texte d'origine gardé.", 4000)
+            return
+        if self.page.toPlainText() != original:
+            return  # changed in the meantime
+        # One edit in the page, so ⌘Z brings the original back.
         cur = QTextCursor(self.page.document())
         cur.select(QTextCursor.Document)
-        cur.insertText(result.text)
+        cur.insertText(text)
         self.page.moveCursor(QTextCursor.Start)
-        if result.speakers:
+        if parse_dialogue(text).speakers:
             self.mode_dialogue.setChecked(True)  # voices are given to the names found
         self._refresh_speakers()
-        self.ai_banner.show_result(result)
-        self.statusBar().showMessage("Texte mis en forme : vous pouvez le modifier avant la lecture.", 6000)
-
-    def _restore_original(self) -> None:
-        if getattr(self, "_ai_original", None) is not None:
-            self.page.setPlainText(self._ai_original)
-            self._refresh_speakers()
-        self.ai_banner.hide()
-        self.statusBar().showMessage("Texte d'origine rétabli.", 4000)
+        self.statusBar().showMessage("Mise en forme acceptée : vous pouvez encore modifier le texte (⌘Z pour revenir).", 6000)
 
     def closeEvent(self, e) -> None:  # noqa: N802
         if self.correct_stop is not None:
