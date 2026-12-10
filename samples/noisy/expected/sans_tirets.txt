@@ -1,6 +1,6 @@
-Narrateur : Au téléphone
+Au téléphone
 
-Narrateur : Le téléphone sonna trois fois avant que Claire ne décroche.
+Le téléphone sonna trois fois avant que Claire ne décroche.
 
 Claire : Allô ? C'est toi, Julien ?
 Julien : Oui, c'est moi. Tu as oublié notre rendez-vous ?
@@ -8,4 +8,4 @@ Claire : Oh non ! Je suis vraiment désolée.
 Julien : Ce n'est pas grave. On peut se voir demain, si tu veux.
 Claire : Demain, c'est parfait.
 
-Narrateur : Elle raccrocha et nota l'heure dans son carnet.
+Elle raccrocha et nota l'heure dans son carnet.

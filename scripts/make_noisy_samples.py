@@ -4,6 +4,8 @@
 * boulangerie.jpg   - a degraded "phone photo" of a printed French dialogue page (real OCR errors)
 * train_de_nuit.pdf - a PDF whose text layer is messy: OCR typos, missing accents,
                       hyphenation, dialogue turns run together, headers and page numbers
+* pharmacie.jpg     - a small screenshot of a chat-style lesson: a column of names, an audio
+                      icon before each reply, replies wrapped on several lines
 
 The clean reference texts are in samples/noisy/expected/.
 
@@ -84,6 +86,62 @@ def make_photo(path: Path) -> None:
     path.write_bytes(out.getvalue())
 
 
+# Chat-style lesson page: (name, reply). The same name twice in a row is two bubbles.
+CHAT_TITLE = "À la pharmacie"
+CHAT = [
+    ("Pharmacien", "Bonjour Madame, que puis-je faire pour vous ?"),
+    ("Cliente", "Bonjour, j'ai mal à la gorge depuis deux jours. Je tousse beaucoup la nuit."),
+    ("Pharmacien", "Avez-vous de la fièvre ? Prenez-vous déjà un médicament ?"),
+    ("Cliente", "Non, pas de fièvre, et je ne prends rien."),
+    ("Pharmacien", "Alors je vous conseille ces pastilles au miel. Prenez-en une toutes les trois heures."),
+    ("Pharmacien", "Et buvez beaucoup d'eau chaude avec du citron."),
+    ("Cliente", "D'accord. Combien je vous dois ?"),
+    ("Pharmacien", "Six euros cinquante, s'il vous plaît."),
+    ("Cliente", "Voilà. Merci beaucoup, bonne journée !"),
+]
+
+
+def make_chat(path: Path) -> None:
+    w, name_w, icon_w, pad = 960, 250, 56, 24
+    text_w = w - name_w - icon_w - 2 * pad
+    body, bold = QFont("Helvetica", 30), QFont("Helvetica", 30, QFont.Bold)
+    img = QImage(w, 2400, QImage.Format_RGB32)
+    img.fill(QColor("#1A73C9"))
+    p = QPainter(img)
+    p.setRenderHint(QPainter.TextAntialiasing)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(QColor("white"))
+    p.setFont(QFont("Helvetica", 40))
+    p.drawText(QRectF(pad, 18, w, 60), Qt.AlignLeft, CHAT_TITLE)
+    y = 100
+    for name, reply in CHAT:
+        p.setFont(body)
+        box = p.boundingRect(QRectF(0, 0, text_w, 2000), Qt.TextWordWrap, reply)
+        p.setFont(bold)
+        p.setPen(QColor("white"))
+        p.drawText(QRectF(pad, y, name_w - 10, 50), Qt.AlignRight | Qt.AlignTop, name)
+        # an audio icon: a headphone drawn with two ear cups and a band
+        p.setPen(QColor("white"))
+        x0 = pad + name_w + 8
+        p.drawArc(QRectF(x0, y + 6, 32, 30), 0, 180 * 16)
+        p.fillRect(QRectF(x0 - 2, y + 20, 9, 16), QColor("white"))
+        p.fillRect(QRectF(x0 + 25, y + 20, 9, 16), QColor("white"))
+        p.setFont(body)
+        p.drawText(QRectF(pad + name_w + icon_w, y, text_w, box.height()), Qt.TextWordWrap, reply)
+        y += box.height() + 14
+    p.end()
+    img = img.copy(0, 0, w, int(y + 20))
+
+    buf = img.bits().tobytes() if hasattr(img.bits(), "tobytes") else bytes(img.constBits())
+    arr = np.frombuffer(buf, dtype=np.uint8).reshape(img.height(), img.bytesPerLine() // 4, 4)[:, :w, :3][:, :, ::-1]
+    pil = Image.fromarray(arr.copy())
+    # a phone screenshot shared a few times: small and compressed
+    pil = pil.resize((pil.width // 4, pil.height // 4), Image.BILINEAR)
+    out = io.BytesIO()
+    pil.save(out, format="JPEG", quality=70)
+    path.write_bytes(out.getvalue())
+
+
 def make_pdf(path: Path) -> None:
     w = QPdfWriter(str(path))
     w.setPageSize(QPageSize(QPageSize.A5))
@@ -107,7 +165,8 @@ def main() -> int:
     NOISY.mkdir(parents=True, exist_ok=True)
     make_photo(NOISY / "boulangerie.jpg")
     make_pdf(NOISY / "train_de_nuit.pdf")
-    print("Wrote samples/noisy/boulangerie.jpg and train_de_nuit.pdf")
+    make_chat(NOISY / "pharmacie.jpg")
+    print("Wrote samples/noisy/boulangerie.jpg, train_de_nuit.pdf and pharmacie.jpg")
     del app
     return 0
 

@@ -13,8 +13,8 @@ compared with samples/noisy/expected/*.txt, turn by turn:
                dropped or changed (lower is better)
   * time, AI failed - seconds per sample; chunks the engine failed (fixed rules used)
 
-    uv run python scripts/eval_correction.py                       # rules, apple, bundled model
-    uv run python scripts/eval_correction.py --engines rules auto models/candidates/*.gguf -v
+    uv run python scripts/eval_correction.py                       # before, apple, bundled model
+    uv run python scripts/eval_correction.py --engines rules bundled models/candidates/*.gguf -v
     uv run python scripts/eval_correction.py --markdown docs/correction-eval.md
 """
 
@@ -47,6 +47,7 @@ SAMPLES = [
     ("deux_voix.txt", "one paragraph, no names"),
     ("sans_tirets.txt", "lines, no marks"),
     ("boulangerie.jpg", "photo OCR"),
+    ("pharmacie.jpg", "chat screenshot, names + icons"),
     ("train_de_nuit.pdf", "PDF, names in tags"),
     ("theatre.txt", "theatre labels"),
     ("style.txt", "prose + dashes"),
@@ -144,17 +145,7 @@ def run(engines: list[str], verbose: bool) -> list[Row]:
     rows: list[Row] = []
     for spec in engines:
         if spec == "rules":
-            name, corrector = "rules (no AI)", None
-        elif spec == "auto":
-            from lis_moi.correction.engines import select_engine
-
-            key, why = select_engine("auto")
-            if key != "apple":
-                print(f"skip auto: {why}")
-                continue
-            bpath = bundled_path()
-            name = "auto (apple + bundled backup)"
-            corrector = Corrector(AppleEngine(), backup=(lambda: LlamaEngine(bpath)) if bpath and bpath.exists() else None)
+            name, corrector = "before (simple cleaning, no formatting)", None
         elif spec == "apple":
             ok, why = apple_status()
             if not ok:
@@ -246,7 +237,12 @@ def main() -> int:
             "- **Words CER**: character error rate of the words alone (labels removed, accents folded);\n"
             "  0 means no word was changed, added or lost. Removing a header counts as a change only if\n"
             "  the expected script keeps it.\n"
-            "- **AI failed**: passages where every engine attempt failed and the fixed rules took over.\n\n"
+            "- **AI failed**: passages where every engine attempt failed and the fixed rules took over.\n"
+            "- *before* is the text as the app shows it without formatting (simple cleaning only).\n"
+            "  Texts that already name their speakers (theatre, interview, chat screenshot) are laid\n"
+            "  out without AI, so they score the same with every engine.\n"
+            "- Apple's model does not answer exactly the same way each run: its numbers move by a few\n"
+            "  turns between runs.\n\n"
             "The *held-out* samples were written after the rules and prompt were tuned on the others,\n"
             "then used for one more round of general fixes, so they are only partly unseen.\n\n"
             + out + "\n",

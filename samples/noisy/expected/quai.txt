@@ -1,11 +1,11 @@
-Narrateur : Sur le quai, Antoine attendait depuis une heure.
+Sur le quai, Antoine attendait depuis une heure.
 
 Antoine : Enfin !
-Narrateur : s'écria-t-il en voyant Camille descendre du train.
+s'écria-t-il en voyant Camille descendre du train.
 Camille : Je suis désolée,
-Narrateur : dit Camille,
+dit Camille,
 Camille : il y avait des travaux sur la voie.
 Antoine : Ce n'est rien. Tu as faim ?
 Camille : Très faim.
 
-Narrateur : Ils marchèrent vers la sortie sans un mot.
+Ils marchèrent vers la sortie sans un mot.

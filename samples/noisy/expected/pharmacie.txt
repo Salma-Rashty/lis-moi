@@ -1,0 +1,11 @@
+À la pharmacie
+
+Pharmacien : Bonjour Madame, que puis-je faire pour vous ?
+Cliente : Bonjour, j'ai mal à la gorge depuis deux jours. Je tousse beaucoup la nuit.
+Pharmacien : Avez-vous de la fièvre ? Prenez-vous déjà un médicament ?
+Cliente : Non, pas de fièvre, et je ne prends rien.
+Pharmacien : Alors je vous conseille ces pastilles au miel. Prenez-en une toutes les trois heures.
+Pharmacien : Et buvez beaucoup d'eau chaude avec du citron.
+Cliente : D'accord. Combien je vous dois ?
+Pharmacien : Six euros cinquante, s'il vous plaît.
+Cliente : Voilà. Merci beaucoup, bonne journée !
