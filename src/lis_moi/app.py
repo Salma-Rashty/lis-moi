@@ -521,13 +521,8 @@ class MainWindow(QMainWindow):
             self.stop()
         p = Path(path)
         self.current_file = p
-        self.progress = QProgressDialog(f"Lecture de « {p.name} »…", None, 0, 0, self)
-        self.progress.setWindowTitle("Lis-moi")
-        self.progress.setWindowModality(Qt.WindowModal)
-        self.progress.setMinimumDuration(300)
-        self.progress.setAutoReset(False)
-        self.progress.setAutoClose(False)
-        self.progress.setValue(0)
+        name = self._short_name(p.name)
+        self._open_progress(f"Lecture de « {name} »…", None, 0, show_after=300, longest=self._reading_text(name, 999, 999))
 
         def work() -> None:
             try:
@@ -541,6 +536,53 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=work, daemon=True).start()
 
+    PROGRESS_WIDTH = 460
+
+    def _open_progress(
+        self, text: str, cancel: str | None, maximum: int, show_after: int = 0, longest: str = ""
+    ) -> QProgressDialog:
+        """A progress window sized once, for its longest message (`longest`, e.g. the text shown
+        later with "page 2 sur 3") and a bar with a percentage: on macOS it opens as a sheet
+        that keeps its first size, so a message that grows later would be cut."""
+        p = QProgressDialog(self)
+        p.setWindowTitle("Lis-moi")
+        label = QLabel()
+        label.setWordWrap(True)
+        label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        inner = self.PROGRESS_WIDTH - 40  # the dialog's side margins
+        heights = []
+        for t in (text, longest or text):
+            label.setText(t)
+            heights.append(label.heightForWidth(inner))
+        label.setMinimumHeight(max(heights))
+        label.setText(text)
+        p.setLabel(label)
+        if cancel:
+            p.setCancelButtonText(cancel)
+        else:
+            p.setCancelButton(None)
+        p.setWindowModality(Qt.WindowModal)
+        p.setMinimumDuration(show_after)
+        p.setAutoReset(False)
+        p.setAutoClose(False)
+        p.setRange(0, 100)  # measure with the percentage shown, then set the real range
+        p.setFixedSize(self.PROGRESS_WIDTH, p.sizeHint().height() + 8)
+        p.setRange(0, maximum)
+        p.setValue(0)
+        self.progress = p
+        return p
+
+    @staticmethod
+    def _reading_text(name: str, done: int, total: int) -> str:
+        return (
+            f"Lecture de « {name} » : page {done} sur {total}…\n"
+            "Les pages scannées sont reconnues automatiquement, cela peut prendre un moment."
+        )
+
+    def _short_name(self, name: str, width: int = 200) -> str:
+        """A long file name shortened in the middle, so it fits on the progress line."""
+        return self.fontMetrics().elidedText(name, Qt.ElideMiddle, width)
+
     def _close_progress(self) -> None:
         if self.progress is not None:
             self.progress.reset()
@@ -551,10 +593,7 @@ class MainWindow(QMainWindow):
         # setValue() on a modal dialog processes events: the "done" signal may close it meanwhile.
         p = self.progress
         if p is not None:
-            p.setLabelText(
-                f"Lecture de « {self.current_file.name} » : page {done} sur {total}…\n"
-                "Les pages scannées sont reconnues automatiquement, cela peut prendre un moment."
-            )
+            p.setLabelText(self._reading_text(self._short_name(self.current_file.name), done, total))
             p.setMaximum(total)
             p.setValue(done)
 
@@ -828,14 +867,9 @@ class MainWindow(QMainWindow):
             out = out.with_suffix(want)
 
         self.render_stop = threading.Event()
-        self.progress = QProgressDialog("Création du fichier audio…", "Annuler", 0, len(utts), self)
-        self.progress.setWindowTitle("Lis-moi")
-        self.progress.setWindowModality(Qt.WindowModal)
-        self.progress.setMinimumDuration(0)
-        self.progress.setAutoReset(False)
-        self.progress.setAutoClose(False)
-        self.progress.canceled.connect(self.render_stop.set)
-        self.progress.setValue(0)
+        n = len(utts)
+        longest = f"Création du fichier audio… phrase {n} sur {n}"
+        self._open_progress("Création du fichier audio…", "Annuler", n, longest=longest).canceled.connect(self.render_stop.set)
         stop, speed = self.render_stop, self.speed_value()
 
         def work() -> None:
@@ -964,14 +998,8 @@ class MainWindow(QMainWindow):
             self.stop()
         original = shown if shown is not None else text
         self.correct_stop = threading.Event()
-        self.progress = QProgressDialog("Mise en forme du dialogue…", "Annuler", 0, 0, self)
-        self.progress.setWindowTitle("Lis-moi")
-        self.progress.setWindowModality(Qt.WindowModal)
-        self.progress.setMinimumDuration(0)
-        self.progress.setAutoReset(False)
-        self.progress.setAutoClose(False)
-        self.progress.canceled.connect(self.correct_stop.set)
-        self.progress.setValue(0)
+        longest = "Mise en forme du dialogue… passage 999 sur 999"
+        self._open_progress("Mise en forme du dialogue…", "Annuler", 0, longest=longest).canceled.connect(self.correct_stop.set)
         stop = self.correct_stop
         health = self.ai_health
         backup_key = (
