@@ -35,7 +35,7 @@ Vous n'aurez à le faire qu'une seule fois.
 
 ### Lire un texte
 
-1. **Glissez un fichier** dans la fenêtre, ou cliquez sur **Ouvrir un fichier…**
+1. **Glissez un fichier ou une photo** dans la fenêtre (en haut ou directement dans la zone de texte), ou cliquez sur **Ouvrir un fichier**. Une image glissée depuis Photos, Aperçu ou une page web fonctionne aussi.
    Formats acceptés : PDF, photos et images (PNG, JPG, HEIC…), Word (.docx), RTF, texte (.txt, .md).
    Vous pouvez aussi coller un texte directement (⌘V ou bouton **Coller le texte**).
 2. Le texte apparaît et vous pouvez le corriger. Les PDF scannés et les photos sont reconnus
@@ -46,7 +46,7 @@ Vous n'aurez à le faire qu'une seule fois.
      Le récit autour des répliques est lu par la voix de la narration.
 4. Cliquez sur **Lire**. La phrase lue est surlignée en jaune.
    **Pause**, **Reprendre** et **Arrêter** contrôlent la lecture. Le curseur **Vitesse** va de 0,7× à 1,5×.
-5. **Enregistrer l'audio…** crée un fichier **M4A** (compact, pour l'iPhone ou l'app Musique) ou
+5. **Enregistrer l'audio** crée un fichier **M4A** (compact, pour l'iPhone ou l'app Musique) ou
    **WAV** avec tout le texte.
 
 Le bouton **Écouter** à côté de chaque voix fait entendre un court extrait.

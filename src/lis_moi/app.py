@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import traceback
 from pathlib import Path
@@ -80,6 +81,7 @@ QPlainTextEdit#page {{
     padding: 18px 22px; selection-background-color: #CFE3EA; selection-color: {INK};
 }}
 QPlainTextEdit#page[readOnly="true"] {{ background: #FCFCFD; }}
+QPlainTextEdit#page[hover="true"] {{ border: 1.5px dashed {ACCENT}; background: #F4F9FA; }}
 QFrame#sidebar {{ background: {PAGE}; border: 1px solid {LINE}; border-radius: 10px; }}
 QFrame#transport {{ background: {PAGE}; border-top: 1px solid {LINE}; }}
 QPushButton {{
@@ -140,6 +142,33 @@ class Bridge(QObject):
     correct_done = Signal(object, str, str)  # CorrectionResult or None, original text, error
 
 
+def dropped_file(mime) -> str | None:
+    """The file a drag brings: a file from the Finder, or a picture dragged from Photos,
+    Preview or a web page (image data only), saved as a PNG to read it like a photo."""
+    files = [u.toLocalFile() for u in mime.urls() if u.isLocalFile()]
+    if files:
+        return files[0]
+    if mime.hasImage():
+        image = mime.imageData()
+        if image is not None and not image.isNull():
+            folder = Path(tempfile.gettempdir()) / "lis-moi"
+            folder.mkdir(exist_ok=True)
+            path = folder / "Image déposée.png"
+            if image.save(str(path), "PNG"):
+                return str(path)
+    return None
+
+
+def _brings_file(mime) -> bool:
+    return any(u.isLocalFile() for u in mime.urls()) or mime.hasImage()
+
+
+def _set_hover(widget, on: bool) -> None:
+    widget.setProperty("hover", "true" if on else "false")
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
+
+
 class DropZone(QFrame):
     fileDropped = Signal(str)
     openClicked = Signal()
@@ -151,56 +180,61 @@ class DropZone(QFrame):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(18, 12, 12, 12)
         text = QLabel(
-            "<b>Glissez un fichier ici</b><br>"
-            f"<span style='color:{MUTED}'>PDF, photo ou image, Word, RTF, texte… "
-            "ou collez directement votre texte ci-dessous.</span>"
+            "<b>Glissez un fichier ou une photo ici, ou dans la zone de texte</b><br>"
+            f"<span style='color:{MUTED}'>PDF, photo, Word, RTF ou texte. "
+            "Vous pouvez aussi coller votre texte directement ci-dessous.</span>"
         )
+        text.setWordWrap(True)
         lay.addWidget(text, 1)
-        btn = QPushButton("Ouvrir un fichier…")
+        btn = QPushButton("Ouvrir un fichier")
         btn.clicked.connect(self.openClicked)
         lay.addWidget(btn)
 
-    def _set_hover(self, on: bool) -> None:
-        self.setProperty("hover", "true" if on else "false")
-        self.style().unpolish(self)
-        self.style().polish(self)
-
     def dragEnterEvent(self, e) -> None:  # noqa: N802
-        if e.mimeData().hasUrls():
+        if _brings_file(e.mimeData()):
             e.acceptProposedAction()
-            self._set_hover(True)
+            _set_hover(self, True)
 
     def dragLeaveEvent(self, e) -> None:  # noqa: N802
-        self._set_hover(False)
+        _set_hover(self, False)
 
     def dropEvent(self, e) -> None:  # noqa: N802
-        self._set_hover(False)
-        urls = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
-        if urls:
-            self.fileDropped.emit(urls[0])
+        _set_hover(self, False)
+        path = dropped_file(e.mimeData())
+        if path:
+            e.acceptProposedAction()
+            self.fileDropped.emit(path)
 
 
 class PageEdit(QPlainTextEdit):
-    """The reading surface; dropping a file on it opens the file."""
+    """The reading surface. A file or a photo dropped on it is opened (like the drop zone);
+    dropped text is inserted as usual."""
 
     fileDropped = Signal(str)
 
     def dragEnterEvent(self, e) -> None:  # noqa: N802
-        if e.mimeData().hasUrls():
+        if _brings_file(e.mimeData()):
             e.acceptProposedAction()
+            _set_hover(self, True)
         else:
             super().dragEnterEvent(e)
 
     def dragMoveEvent(self, e) -> None:  # noqa: N802
-        if e.mimeData().hasUrls():
+        if _brings_file(e.mimeData()):
             e.acceptProposedAction()
         else:
             super().dragMoveEvent(e)
 
+    def dragLeaveEvent(self, e) -> None:  # noqa: N802
+        _set_hover(self, False)
+        super().dragLeaveEvent(e)
+
     def dropEvent(self, e) -> None:  # noqa: N802
-        urls = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
-        if urls:
-            self.fileDropped.emit(urls[0])
+        _set_hover(self, False)
+        path = dropped_file(e.mimeData()) if _brings_file(e.mimeData()) else None
+        if path:
+            e.acceptProposedAction()
+            self.fileDropped.emit(path)
         else:
             super().dropEvent(e)
 
@@ -311,7 +345,8 @@ class MainWindow(QMainWindow):
         self.page.setObjectName("page")
         self.page.setPlaceholderText(
             "Le texte à lire apparaîtra ici.\n\n"
-            "Vous pouvez aussi le taper ou le coller (⌘V), puis cliquer sur « Lire »."
+            "Glissez ici un fichier ou une photo, ou tapez ou collez votre texte (⌘V), "
+            "puis cliquez sur « Lire »."
         )
         from PySide6.QtGui import QFontDatabase
 
@@ -415,7 +450,7 @@ class MainWindow(QMainWindow):
         bl.addWidget(self.speed)
         bl.addWidget(self.speed_label)
         bl.addStretch(1)
-        self.save_btn = QPushButton("Enregistrer l'audio…")
+        self.save_btn = QPushButton("Enregistrer l'audio")
         bl.addWidget(self.save_btn)
         outer.addWidget(bar)
 
