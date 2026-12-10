@@ -79,8 +79,8 @@ def run(samples: Path, out: Path) -> int:
                 speakers = parse_dialogue(r.text).speakers
                 if r.rejected:
                     raise RuntimeError("AI failed: " + "; ".join(c.reason for c in r.rejected))
-                # Words untouched, the tag on a narrator line, and two voices for the parser.
-                if "vieille dame" not in r.text or "Narrateur : demanda Thomas." not in r.text or len(speakers) < 2:
+                # Words untouched, the tag on its own (narration) line, and two voices for the parser.
+                if "vieille dame" not in r.text or "demanda Thomas." not in r.text.split("\n") or len(speakers) < 2:
                     raise RuntimeError(f"unexpected script, speakers={speakers}:\n{r.text}")
                 return f"speakers {speakers}, {r.seconds:.1f}s"
             return run
@@ -93,6 +93,23 @@ def run(samples: Path, out: Path) -> int:
             check("dialogue formatting bundled", formatted("bundled", None))
         else:
             print(f"SKIP bundled: {bundled_why}", flush=True)
+        chat = samples / "noisy" / "pharmacie.jpg"
+        if chat.exists():
+
+            def names_kept():
+                # A chat screenshot that names its speakers: OCR (enlarged), then no AI at all.
+                class NoAI:
+                    label = "none"
+
+                    def assign(self, *a):
+                        raise RuntimeError("the AI was called on a text that names its speakers")
+
+                r = Corrector(NoAI()).correct(extract(chat).raw_text)
+                if r.speakers != ["Pharmacien", "Cliente"] or "Pharmacien : Bonjour Madame" not in r.text:
+                    raise RuntimeError(f"unexpected script:\n{r.text}")
+                return f"speakers {r.speakers}, {r.seconds:.2f}s"
+
+            check("dialogue formatting without AI (names in the text)", names_kept)
         key, _ = select_engine("auto")
         if key:
             backup = "apple" if key == "bundled" and apple_ok else None

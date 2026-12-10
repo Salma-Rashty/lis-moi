@@ -53,36 +53,45 @@ Le bouton **Écouter** à côté de chaque voix fait entendre un court extrait.
 
 ### Mise en forme IA des dialogues
 
-Un texte venu d'une photo, d'un PDF ou d'un livre mélange souvent récit et répliques, parfois sans
-tirets, sans noms ni guillemets, avec des numéros de page et des lignes coupées. Quand **✨ Mise en
-forme IA** est cochée (c'est le réglage par défaut), Lis-moi le transforme juste après l'avoir
-ouvert, **sur votre Mac, sans Internet**, en un dialogue clair, une réplique par ligne :
+Un texte venu d'une photo, d'un PDF ou d'un livre mélange souvent récit et répliques, avec des
+noms abîmés par la reconnaissance, des numéros de page et des lignes coupées. Quand **✨ Mise en
+forme IA** est cochée (c'est le réglage par défaut), Lis-moi en fait juste après l'ouverture,
+**sur votre Mac, sans Internet**, un dialogue clair, une réplique par ligne :
 
 ```
-Narrateur : Ce matin-là, Léa entra dans la boulangerie du village.
+Chez le médecin
 
-Léa : Bonjour, madame Girard ! Il vous reste des croissants ?
-Madame Girard : Bonjour, ma petite Léa. J'en ai gardé deux pour toi,
-Narrateur : répondit la boulangère en souriant.
+Médecin : Bonjour Monsieur, en quoi puis-je vous aider ?
+Monsieur : Bonjour, je ne sais pas ce que j'ai. J'ai très mal au ventre.
 ```
 
-- chaque changement de personne est repéré, même dans un seul paragraphe sans aucune marque ;
-- le nom d'un personnage est utilisé quand le texte montre clairement qui parle (« répondit
-  Thomas », « Bonjour, madame Girard ! » est dit *à* Mme Girard) ; sinon **Personne 1**,
-  **Personne 2**… ;
-- le récit et les incises (« dit-il ») deviennent des lignes **Narrateur** ;
-- numéros de page, titres courants, symboles parasites, lettres mal reconnues dans les mots
-  (« viIle ») et lignes coupées sont nettoyés.
+**Si le texte donne déjà les noms**, Lis-moi les reprend tels quels, sans IA et sans rien
+inventer. Il reconnaît aussi les noms abîmés : `Médecin Q Bonjour…`, `Médecin * D'accord…`,
+`Médecin® …` (l'icône d'une capture d'écran lue comme une lettre ou un symbole), un nom seul sur
+sa ligne avec la réplique en dessous, ou `MARIE. — …`. Chacun devient `Médecin : …`, et les
+lignes coupées d'une même réplique sont réunies.
 
-**Les mots ne changent pas.** L'IA ne réécrit rien : elle indique seulement qui dit chaque
-morceau de texte. Lis-moi assemble ensuite les lignes lui-même, avec les mots d'origine. Les
-fautes d'orthographe ou d'accents du texte restent donc telles quelles.
+**Si le texte ne donne aucun nom** (tirets, guillemets, ou un seul paragraphe sans aucune marque),
+l'IA devine où chaque réplique commence et qui parle. Elle utilise un nom quand le texte le montre
+clairement (« répondit Thomas » ; « Bonjour, madame Girard ! » est dit *à* Mme Girard), sinon
+**Personne 1**, **Personne 2**…
 
-Le résultat s'affiche **dans la zone de texte** : vous pouvez le relire et le modifier avant la
-lecture (par exemple remplacer « Personne 1 » par un nom, ce qui change aussi la voix). Le mode
-**Dialogue** est choisi automatiquement et chaque personnage reçoit sa voix. ⌘Z ou le bouton
-**Revenir au texte d'origine** du bandeau annule la mise en forme ; **Mettre en dialogue** la
-relance sur le texte affiché.
+Dans les deux cas :
+
+- le récit et les incises (« dit-il ») restent des lignes sans nom, lues par la voix de la narration ;
+- numéros de page, symboles parasites, lettres mal reconnues dans les mots (« viIle ») et lignes
+  coupées sont nettoyés ;
+- **les mots ne changent pas** : l'IA ne réécrit rien, elle indique seulement qui parle. Les fautes
+  d'orthographe du texte restent donc telles quelles.
+
+Une fenêtre **Vérifier la mise en forme** montre l'avant et l'après (vert : ajouté, rouge :
+retiré). Le texte de droite peut être retouché (par exemple remplacer « Personne 1 » par un nom).
+**Accepter** le met dans la zone de texte, choisit le mode **Dialogue** et donne une voix à chaque
+personnage ; **Garder l'original** ne change rien. Après avoir accepté, ⌘Z revient au texte
+d'origine. **Mettre en dialogue** relance la mise en forme sur le texte affiché.
+
+Les petites images (captures d'écran de téléphone) sont agrandies avant la reconnaissance du
+texte, pour ne pas perdre de lignes.
 
 Le moteur se choisit dans la liste sous la case à cocher :
 
@@ -94,7 +103,7 @@ Le moteur se choisit dans la liste sous la case à cocher :
 | **Désactivé** | Seulement le nettoyage simple |
 
 Auto commence par le modèle intégré parce qu'il repère mieux les personnes que le modèle d'Apple
-sur nos exemples (voir le tableau plus bas). La ligne « Actif : … » indique le moteur utilisé et,
+sur nos exemples (voir le tableau plus bas). Le moteur ne sert que pour les textes sans noms. La ligne « Actif : … » indique le moteur utilisé et,
 le cas échéant, pourquoi un autre n'est pas disponible.
 
 **Au démarrage**, Lis-moi vérifie que la mise en forme IA a tout ce qu'il lui faut. Si quelque chose
@@ -111,7 +120,7 @@ afficher ce message** pour ne plus voir cet avertissement (un autre problème se
 | Nom suivi de deux-points | `Marie : Bonjour !` |
 | Tiret en début de ligne (les personnages alternent) | `— Tu viens ?` / `— Oui !` |
 | Guillemets | `« J'arrive », dit-elle.` |
-| Récit (après la mise en forme IA) | `Narrateur : Il ferma la porte.` |
+| Ligne sans nom (récit) | `Il ferma la porte.` |
 | Personne sans nom | `Personne 1 : Tu viens ?` |
 
 Les incises comme « dit-il » ou « s'exclama Marie » sont lues par la voix de la narration.
@@ -150,33 +159,45 @@ voice of its own.
 ### AI dialogue formatting
 
 After a file is opened or text is pasted, Lis-moi can turn it into a clean script, one turn per
-line, in the `Speaker : text` format the dialogue parser reads: `Narrateur : …` for narration and
-speech tags, a name when the text makes the speaker clear, otherwise `Personne 1`, `Personne 2`…
-Page numbers, running headers, stray symbols, OCR letter swaps inside words and broken lines are
-removed. Everything runs locally. The words themselves are never rewritten, summarized or
-corrected.
+line, in the `Speaker : text` format the dialogue parser reads. Narration and speech tags stay as
+plain lines (the parser gives them to the narrator voice). Page numbers, stray symbols, OCR letter
+swaps inside words and broken lines are removed. Everything runs locally. The words themselves are
+never rewritten, summarized or corrected.
 
-- **The model never writes text.** `correction/units.py` cuts the cleaned text into numbered
-  pieces (sentences, speech tags cut out of replies, whole lines when the text is laid out one
-  turn per line) and gathers clues: dialogue dash, « », speech tag, a label written in the
-  source, third-person past tense (narration), *tu/vous*, imperatives and vocatives (speech),
-  names in the text. The engine answers only `{"labels":[{"n":…,"speaker":…}]}` under a JSON
-  schema at temperature 0. `corrector.py` then applies fixed rules over the labels: tags and
-  past-tense narration are Narrateur, a label from the source wins, a new dash means a new
-  speaker, a tag that names someone ("répondit Thomas") settles who spoke, nobody answers their
-  own question, and a reply that calls someone by name is said *to* them. Speaker names must
-  appear in the source (invented ones become `Personne N`). `render.py` writes the lines with the
-  original words, so the output can only differ from the input by labels, line breaks and the
-  junk removed; a check at the start makes sure every source word is in a piece.
+- **Texts that name their speakers: no AI.** `correction/script.py` finds speaker labels written
+  in the text, including the ones OCR damages: a name followed by an icon read as `Q`, `*`, `•`,
+  `®`, `1`, commas…, a name alone on its line with the reply below, `MARIE. —`, `Paul :`, or a
+  known name directly followed by the reply. A name must label two turns, or two different names
+  must have a clear separator or icon, so prose ("Marie, Paul et Léa partirent.") is never taken
+  for a script. Each turn becomes `Name : text` with its broken lines joined; names are never
+  invented. A word check compares the script with the lines kept.
+- **Texts that don't: the model labels pieces.** `correction/units.py` cuts the cleaned text into
+  numbered pieces (sentences, speech tags cut out of replies, whole lines when the text is laid
+  out one turn per line) and gathers clues: dialogue dash, « », speech tag, third-person past tense
+  (narration), *tu/vous*, imperatives and vocatives (speech), people named in the text. The engine
+  answers only `{"labels":[{"n":…,"speaker":…}]}` under a JSON schema at temperature 0.
+  `corrector.py` then applies fixed rules over the labels: tags and past-tense narration are
+  narration, a tag that names someone ("répondit Thomas") settles who spoke, nobody answers their
+  own question, a reply that calls someone by name is said *to* them (this also sets right an
+  engine that labels each reply with the person spoken to), a label that slipped onto the
+  narration before a reply moves to the reply, and each new dash is a new speaker. Speaker names
+  must be people named in the text (`Léa`, `Girard` → `Madame Girard`, not `L'odeur`); others
+  become `Personne N`. `render.py` writes the lines with the original words; a check at the start
+  makes sure every source word is in a piece.
+- **OCR.** Images under 1,200 px are enlarged (up to 4×) before Vision reads them: a 236 × 347
+  phone screenshot otherwise loses whole lines. A short box at the left of the page (a name
+  column) is put in front of the text box on the same row.
 - **Engines.** *Auto* (default) uses the bundled **Ministral 3 3B Instruct 2512** (Q3_K_S GGUF,
   1.6 GB, Apache-2.0) through llama-cpp-python with Metal, with Apple Intelligence (through
   [apple-fm-sdk](https://pypi.org/project/apple-fm-sdk/), macOS 26+) as backup for a chunk the
   model fails. Each chunk of about 1,100 characters gets two tries on the main engine (the second
   insists on labelling every piece), then the backup, then the fixed rules alone. The user can
   force *Apple*, *Modèle intégré* or *Désactivé*.
-- **In the app.** The script replaces the text in the editable page as one undoable edit, the
-  mode switches to *Dialogue* and each speaker gets a voice. A banner lists the speakers, any
-  passage the AI could not label and what was removed, with *Revenir au texte d'origine*.
+- **In the app.** A *Vérifier la mise en forme* window shows before and after with a word diff
+  (green added, red removed), the speakers found, whether the AI was used, any passage it could
+  not label and what was removed. The after side is editable. *Accepter* puts it in the page as
+  one undoable edit, switches to *Dialogue* mode and gives each speaker a voice; *Garder
+  l'original* changes nothing.
 - **Start-up check.** At launch, a background check (`correction/health.py`) loads the bundled
   model and asks Apple's model whether it is available. Each problem (Apple Intelligence off,
   model still downloading, Mac not eligible, bundled model missing, damaged or out of memory)
@@ -185,19 +206,22 @@ corrected.
   backup alone is not shown. *Ne plus afficher ce message* hides that problem for good; a
   different problem still shows. A file opened during the check is formatted as soon as it ends.
 
-Evaluation on the 10 messy samples in `samples/noisy/` against hand-written scripts in
+Evaluation on the 11 messy samples in `samples/noisy/` against hand-written scripts in
 `samples/noisy/expected/` (per-sample results and metric definitions in
 [docs/correction-eval.md](docs/correction-eval.md)):
 
-| Engine | Turns found | Right person | Right name | Words changed (CER) | Time (10 samples) |
+| Engine | Turns found | Right person | Right name | Words changed (CER) | Time (11 samples) |
 |---|---|---|---|---|---|
-| Rules only (no AI) | 28/75 | 14/49 | 4/34 | 0.053 | 0 s |
-| Ministral 3 3B Q3_K_S (bundled, Auto) | 67/75 | 42/49 | 31/34 | 0.000 | 22 s |
-| Apple Intelligence | 56/75 | 30/49 | 19/34 | 0.009 | 24 s |
+| Before (simple cleaning, no formatting) | 34/86 | 16/58 | 4/43 | 0.063 | 0 s |
+| Ministral 3 3B Q3_K_S (bundled, Auto) | 78/86 | 52/58 | 38/43 | 0.001 | 20 s |
+| Apple Intelligence | 67/86 | 36/58 | 24/43 | 0.001 | 21 s |
 
-The weakest case is a single paragraph with no marks at all (the held-out `marche.txt`: 5 of 9
-turns). With an earlier revision of the rules, Ministral Q4_K_M did a little better than Q3_K_S
-but makes the dmg larger than 2 GB, and Qwen3.5 2B and Luth 2B did worse. Re-run with:
+The three samples that name their speakers (theatre, interview, chat screenshot) are formatted
+without AI and score the same with both engines. The remaining word errors are OCR misreads in
+the screenshot ("joumée"), which are not corrected. The weakest case is a single paragraph with
+no marks at all (the held-out `marche.txt`: 5 of 9 turns). With an earlier revision of the rules,
+Ministral Q4_K_M did a little better than Q3_K_S but makes the dmg larger than 2 GB, and Qwen3.5
+2B and Luth 2B did worse. Re-run with:
 
 ```sh
 uv run python scripts/eval_correction.py --engines rules bundled apple path/to/other.gguf
@@ -276,8 +300,8 @@ dist/Lis-moi.app/Contents/MacOS/Lis-moi --selftest samples /tmp/lismoi-out
 | `src/lis_moi/dialogue.py` | Sentence splitting and dialogue/speaker detection, with character offsets for highlighting |
 | `src/lis_moi/tts.py`, `voices.json` | Voice registry: Kokoro (`ff_siwis`) and Piper voices, all resampled to 24 kHz |
 | `src/lis_moi/pipeline.py`, `audio.py`, `player.py` | Utterances and pauses, WAV/M4A rendering (`afconvert`), streaming playback |
-| `src/lis_moi/correction/` | AI dialogue formatting: cutting into pieces and cleanup (`units.py`), engines (Apple, llama.cpp), prompt and schema, label rules (`corrector.py`), script rendering, start-up check |
-| `src/lis_moi/app.py`, `correction_ui.py` | PySide6 user interface, formatting settings, result banner and start-up notice |
+| `src/lis_moi/correction/` | Dialogue formatting: named speakers without AI (`script.py`), cutting into pieces and cleanup (`units.py`), engines (Apple, llama.cpp), prompt and schema, label rules (`corrector.py`), script rendering, start-up check |
+| `src/lis_moi/app.py`, `correction_ui.py` | PySide6 user interface, formatting settings, before/after review window and start-up notice |
 | `scripts/` | `build.sh`, `check_macos_target.py`, `download_models.py`, `eval_correction.py`, `make_icon.py`, `make_samples.py`, `make_noisy_samples.py` |
 | `samples/` | Sample French dialogue, a PDF with one scanned page, an image; `noisy/` holds messy inputs with the expected scripts |
 
